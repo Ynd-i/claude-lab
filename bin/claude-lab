@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# claude-lab [ui | <claude args>]: one launch of claude with the lab mod, status
+# line, task list and teammate dispatch. Nothing is written to ~/.claude.
+set -euo pipefail
+
+lab="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [ "${1:-}" = ui ]; then
+  tmux_lab=(tmux -L "${CLAUDE_LAB_TMUX:-claude-lab}")
+  if ! "${tmux_lab[@]}" has-session -t claude-lab 2>/dev/null; then
+    printf -v self '%q' "$lab/bin/claude-lab"
+    # Inside tmux, teammates open as panes beside this session.
+    # Fullscreen rendering: the classic renderer reprints its header on every
+    # resize and tmux keeps each copy in the scrollback.
+    # The window is named so the tmux status bar reads "lead" next to the
+    # windows of hidden teammates.
+    lead="$("${tmux_lab[@]}" new-session -d -P -F '#{pane_id}' -s claude-lab \
+      -n lead "env CLAUDE_CODE_NO_FLICKER=1 $self")"
+    # team-panes.sh reads @lab_lead to tell the lead's pane from a teammate's,
+    # and re-tiles with main-vertical when a hidden teammate comes back.
+    "${tmux_lab[@]}" set -g @lab_lead "$lead"
+    "${tmux_lab[@]}" set -g main-pane-width 30%
+    "${tmux_lab[@]}" set -g focus-events on
+  fi
+  exec "${tmux_lab[@]}" attach -t claude-lab
+fi
+
+# teammateMode "tmux" makes every teammate a separate process. Its requests then
+# count as a main conversation, which a subscription caches for an hour at no
+# extra cost. Ordinary subagents, in-process teammates and workflows get 5
+# minutes, and subagentPromptCacheTtl "1h" would bill their cache writes at the
+# higher rate, so guard-agent.sh refuses them instead.
+# disableAgentView: the left arrow on an empty prompt would otherwise move the
+# session to Claude Code's background service and open its agent view. A session
+# there no longer runs in this pane, so the pane hooks stop applying to it.
+settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
+  --arg guard "bash \"$lab/guard-tmux.sh\"" \
+  --arg agents "bash \"$lab/guard-agent.sh\"" \
+  --arg panes "bash \"$lab/team-panes.sh\"" \
+  --arg result "bash \"$lab/agent-result.sh\"" '
+  [{ type: "command", command: $panes }] as $team
+  | [{ type: "command", command: $result }] as $report
+  | {
+    statusLine: { type: "command", command: $status },
+    teammateMode: "tmux",
+    disableAgentView: true,
+    hooks: {
+      PreToolUse: [
+        { matcher: "Bash", hooks: [{ type: "command", command: $guard }] },
+        { matcher: "Agent|Task|Workflow", hooks: [{ type: "command", command: $agents }] },
+        { matcher: "*", hooks: $team }
+      ],
+      PostToolUse: [
+        { matcher: "Agent|Task", hooks: [{ type: "command", command: $result, timeout: 3600 }] }
+      ],
+      Stop: [{ hooks: ($team + $report) }],
+      TeammateIdle: [{ hooks: ($team + $report) }],
+      SessionEnd: [{ hooks: $team }]
+    },
+    env: {
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
+    }
+  }')"
+
+exec claude --plugin-dir "$lab/mods/run-block" \
+  --plugin-dir "$lab/mods/teammate-report" --settings "$settings" \
+  --append-system-prompt "$(cat "$lab/dispatch.md")" "$@"

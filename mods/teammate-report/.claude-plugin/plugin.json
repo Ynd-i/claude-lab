@@ -1,0 +1,5 @@
+{
+  "name": "teammate-report",
+  "version": "0.1.0",
+  "description": "Consumes the idle notification of a teammate whose report was already returned as the result of its Agent call."
+}
