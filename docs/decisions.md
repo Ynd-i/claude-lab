@@ -1,0 +1,57 @@
+# Design decisions
+
+Each section gives a decision, the reason for it, and the measurement behind it. The measurements come from Claude Code 2.1.333 and 2.1.334 on a Claude subscription, with Haiku as the model. The cache figures are read from `usage.cache_creation` in the session transcripts.
+
+## Agents run as teammates in separate processes
+
+A subscription caches the prompt of a main conversation for 1 hour. The requests of an ordinary subagent fall outside that bucket and get 5 minutes. In one run, three subagents each wrote 23,000 to 25,000 tokens to the 5-minute cache and none to the 1-hour cache. On the same request, three teammates in tmux panes each wrote 22,000 to 37,000 tokens to the 1-hour cache and none to the 5-minute cache.
+
+The `teammateMode` setting is `tmux`, because an in-process teammate also gets 5 minutes.
+
+The setting `subagentPromptCacheTtl: "1h"` was tried and removed. The setting moves a subagent's cache writes to the 1-hour cache. Claude Code's documentation says that the API bills 1-hour cache writes at a higher rate when you choose the lifetime yourself. A main conversation gets the 1-hour cache by default on a subscription.
+
+## A hook turns every `Agent` call into a teammate
+
+Claude often calls `Agent` without a `name`, and an unnamed call starts an ordinary subagent. `guard-agent.sh` returns `updatedInput` with a name added, so Claude Code starts a teammate. Claude Code makes a repeated name unique.
+
+A teammate cannot start teammates. Before the guard, an `Agent` call from a teammate started a subagent that wrote 21,092 tokens to the 5-minute cache. The guard refuses an `Agent` call from a teammate, and it refuses workflows.
+
+## The teammate's answer is the result of the `Agent` call
+
+Claude Code tells the lead about a finished teammate with an idle notification. Each notification starts a new turn in the lead, so the lead answered once per teammate. `agent-result.sh` holds the `Agent` call until the teammate's `Stop` hook has saved the final answer. Then the hook returns that answer with `updatedToolOutput`, in the shape of a finished subagent's result.
+
+Calls in one message still start together. A probe held each result for 25 seconds, and all three teammates started within 2 seconds.
+
+The idle notification still arrives. The `teammate-report` mod consumes it in a `session.receive` hook while the lead's hook waits. The mod does not consume the answer to a later follow-up.
+
+An idle notification cuts a report at 4,000 characters. The saved final answer is not cut.
+
+## A finished teammate is hidden, not stopped
+
+A stopped teammate loses its context and its cache. `team-panes.sh` moves the pane of a finished teammate to a background tmux window with `break-pane`. On the teammate's next tool call, `join-pane` brings the pane back. The teammates end when the lead exits.
+
+The hook compares the tmux server pid in `$TMUX` with the pid of the running server. Without that check, the exit hook of an old lead closed a new layout that reused the socket after a `kill-server`.
+
+## Dispatch is the default for independent pieces
+
+A first wording left the choice to Claude, and Claude did the work itself in two runs. The rule in `dispatch.md` now makes dispatch the default for two or more independent pieces. Claude dispatched three separate investigations in three of three runs. A single-pass check of three files stayed in the lead in four of four runs.
+
+## A guard blocks `tmux kill-*` on the layout's own server
+
+A teammate ran a bare `tmux kill-server` during a test and closed the whole layout. `guard-tmux.sh` blocks a `tmux kill-*` command that has no `-L` or `-S`.
+
+## The layout uses fullscreen rendering
+
+The classic renderer prints its header again on each terminal resize, and tmux keeps every copy in the scrollback. `claude-lab ui` sets `CLAUDE_CODE_NO_FLICKER=1`. With that variable set, the scrollback stayed at 0 lines across four resizes.
+
+## Agent view is off in lab sessions
+
+With agent view on, the left arrow on an empty prompt moves the session to Claude Code's background service. A session there no longer runs in its tmux pane, so the pane hooks stop applying to it. The launcher sets `disableAgentView`.
+
+## The command is `/run-block`, not `/run`
+
+Claude Code ships a command named `run`. `claude plugin validate` refuses a mod that registers that name.
+
+## Token cost of a teammate
+
+For the same audit task, a subagent cost 72,553 weighted units and a teammate cost 80,866. One unit is the price of one uncached input token. The weights were 2 for a 1-hour cache write, 1.25 for a 5-minute cache write, 0.1 for a cache read, and 5 for output.
