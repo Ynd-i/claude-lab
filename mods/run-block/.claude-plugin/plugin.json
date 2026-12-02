@@ -1,0 +1,6 @@
+{
+  "name": "run-block",
+  "version": "0.1.0",
+  "description": "/run-block lists the shell blocks of the latest reply in a pane and runs one after a confirm step.",
+  "types": "./types/index.d.ts"
+}
