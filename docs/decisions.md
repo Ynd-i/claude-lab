@@ -34,6 +34,8 @@ The idle notification still arrives. The `teammate-report` mod consumes it in a 
 
 An idle notification cuts a report at 4,000 characters. The saved final answer is not cut.
 
+The result also gives the teammate's tool calls for the turn and the token usage of its last request. The `Stop` hook reads both from the tail of the teammate's transcript. With `tool_uses: 0` in the result, the lead called a correct report unverified, because the teammate seemed to have read nothing.
+
 The `Stop` hook keeps the final answer in every session. The hook input of a teammate that was started without `subagent_type` has no `agent_type` field. An earlier check on that field skipped the answer of such a teammate, and the lead's `Agent` call waited for 55 minutes. Without the check, the same call returned after 8 seconds.
 
 ## A finished teammate is hidden, not stopped
