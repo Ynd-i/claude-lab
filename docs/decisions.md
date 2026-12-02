@@ -16,6 +16,14 @@ Claude often calls `Agent` without a `name`, and an unnamed call starts an ordin
 
 A teammate cannot start teammates. Before the guard, an `Agent` call from a teammate started a subagent that wrote 21,092 tokens to the 5-minute cache. The guard refuses an `Agent` call from a teammate, and it refuses workflows.
 
+## A mod refuses every other agent
+
+`guard-agent.sh` sees only the `Agent` and `Workflow` tool calls. A command fork such as `/fork` starts a subagent without a tool call. The `teammates-only` mod hooks `agent.spawn`, which fires for each agent that Claude Code starts, and refuses each agent that is not a teammate. In a lab session with the mod, `/fork` answered "The teammates-only plugin declined the fork".
+
+The mod cannot turn a subagent into a teammate. `agent.spawn` pins the `name` field, and a teammate starts only from a named call. A `tool.call` hook can answer an `Agent` call itself, and `$.agent.spawn` with a `name` starts a pane teammate. A prototype did both, but Claude Code skipped the hook after 10 seconds with "ran past its 10s budget". A teammate often takes longer than that to report. The name therefore comes from the `PreToolUse` hook, and the result comes from the `PostToolUse` hook, which has a 3,600-second timeout.
+
+A forked skill starts its agent without `agent.spawn`, so the mod cannot refuse it.
+
 ## The teammate's answer is the result of the `Agent` call
 
 Claude Code tells the lead about a finished teammate with an idle notification. Each notification starts a new turn in the lead, so the lead answered once per teammate. `agent-result.sh` holds the `Agent` call until the teammate's `Stop` hook has saved the final answer. Then the hook returns that answer with `updatedToolOutput`, in the shape of a finished subagent's result.

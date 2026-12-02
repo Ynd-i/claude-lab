@@ -64,5 +64,6 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
   }')"
 
 exec claude --plugin-dir "$lab/mods/run-block" \
+  --plugin-dir "$lab/mods/teammates-only" \
   --plugin-dir "$lab/mods/teammate-report" --settings "$settings" \
   --append-system-prompt "$(cat "$lab/dispatch.md")" "$@"
