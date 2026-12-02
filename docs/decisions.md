@@ -26,6 +26,8 @@ The idle notification still arrives. The `teammate-report` mod consumes it in a 
 
 An idle notification cuts a report at 4,000 characters. The saved final answer is not cut.
 
+The `Stop` hook keeps the final answer in every session. The hook input of a teammate that was started without `subagent_type` has no `agent_type` field. An earlier check on that field skipped the answer of such a teammate, and the lead's `Agent` call waited for 55 minutes. Without the check, the same call returned after 8 seconds.
+
 ## A finished teammate is hidden, not stopped
 
 A stopped teammate loses its context and its cache. `team-panes.sh` moves the pane of a finished teammate to a background tmux window with `break-pane`. On the teammate's next tool call, `join-pane` brings the pane back. The teammates end when the lead exits.

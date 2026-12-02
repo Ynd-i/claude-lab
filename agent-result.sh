@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Returns a teammate's report as the result of the Agent call that started it,
 # the way an ordinary subagent returns one.
-# - In a teammate, Stop receives the final answer and TeammateIdle receives the
-#   teammate's name. Stop keeps the answer; TeammateIdle publishes it as
+# - Stop receives the final answer and keeps it, in every session: a teammate's
+#   hook input does not say that it is one. TeammateIdle fires only in a
+#   teammate and receives its name. It publishes the answer as
 #   <dir>/<name>@<team>.report.
 # - In the lead, PostToolUse on Agent waits for that file and returns its text
 #   as the call's result. While it waits it holds
@@ -17,8 +18,6 @@ mkdir -p "$dir"
 
 case "$(field .hook_event_name)" in
   Stop)
-    # agent_type is set in a teammate and absent in the lead.
-    [ -n "$(field .agent_type)" ] || exit 0
     field .last_assistant_message >"$dir/$(field .session_id).answer"
     ;;
   TeammateIdle)
