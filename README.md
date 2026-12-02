@@ -6,7 +6,7 @@ This project is unofficial and is not affiliated with Anthropic. It is a beta. I
 
 ## What a lab session changes
 
-- **Every agent is a teammate.** On a Claude subscription, an ordinary subagent keeps its prompt cache for 5 minutes. A main conversation keeps its prompt cache for 1 hour. In a lab session, each `Agent` call starts a teammate. A teammate is a separate Claude Code process, so it counts as a main conversation.
+- **Every agent is a teammate.** On a Claude subscription, an ordinary subagent keeps its prompt cache for 5 minutes. A main conversation keeps its prompt cache for 1 hour. In a lab session, each `Agent` call starts a teammate. A teammate is a separate Claude Code process, so it counts as a main conversation. A mod refuses every other agent, such as a workflow's agents or a `/fork`.
 - **An `Agent` call still returns a result.** The call returns when the teammate finishes. The result is the teammate's final answer, as with a subagent.
 - **Teammates work in tmux panes.** `claude-lab ui` opens a tmux layout with the lead session on the left. A finished teammate moves to a background tmux window. The teammate returns to the layout when it gets more work.
 - **Claude splits work by default.** An addition to the system prompt tells Claude to give each independent piece of a request to its own teammate.
@@ -57,6 +57,7 @@ The launcher passes any other arguments to `claude`. Outside tmux, Claude Code o
 | `dispatch.md` | The system prompt addition. It tells Claude when and how to dispatch teammates. |
 | `guard-agent.sh` | A `PreToolUse` hook. It gives an unnamed `Agent` call a name, so the call starts a teammate. It refuses an `Agent` call from a teammate, and it refuses workflows. |
 | `agent-result.sh` | Hooks that return a teammate's final answer as the result of the `Agent` call that started the teammate. |
+| `mods/teammates-only` | A mod. It refuses every agent that is not a teammate, in the lead and in each teammate. |
 | `mods/teammate-report` | A mod. It consumes the idle notification that repeats a report the lead already received as a result. |
 | `team-panes.sh` | Hooks that hide a finished teammate's pane, bring the pane back, and close the layout when the lead exits. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
@@ -71,6 +72,8 @@ The launcher passes any other arguments to `claude`. Outside tmux, Claude Code o
 claude plugin validate mods/run-block
 claude plugin test mods/run-block
 claude plugin validate mods/teammate-report
+claude plugin validate mods/teammates-only
+claude plugin test mods/teammates-only
 ```
 
 ## Limits

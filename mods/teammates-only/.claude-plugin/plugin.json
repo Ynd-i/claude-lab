@@ -1,0 +1,5 @@
+{
+  "name": "teammates-only",
+  "version": "0.1.0",
+  "description": "Refuses every agent that is not a teammate, so no agent of a lab session runs on the 5-minute prompt cache."
+}
