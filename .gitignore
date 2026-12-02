@@ -1,0 +1,8 @@
+# Written by Claude Code when it loads a mod.
+mods/*/.claude-plugin/types/
+mods/*/tsconfig.json
+
+# Built from captured sessions. Holds local paths and usage figures.
+tour.html
+
+.DS_Store
