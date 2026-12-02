@@ -82,3 +82,7 @@ claude plugin validate mods/teammate-report
 - A teammate cannot start agents of its own.
 - A skill that runs in a forked subagent still uses the 5-minute cache. So do Claude Code's own helper requests, such as compaction.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
+
+## License
+
+claude-lab is released under the [MIT license](LICENSE).
