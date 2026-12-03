@@ -56,9 +56,9 @@ The launcher passes any other arguments to `claude`. Outside tmux, Claude Code o
 | `bin/claude-lab` | Starts `claude` with the lab settings. With `ui`, it first creates the tmux layout. |
 | `dispatch.md` | The system prompt addition. It tells Claude when and how to dispatch teammates. |
 | `guard-agent.sh` | A `PreToolUse` hook. It gives an unnamed `Agent` call a name, so the call starts a teammate. It refuses an `Agent` call from a teammate, and it refuses workflows. |
-| `agent-result.sh` | Hooks that return a teammate's final answer as the result of the `Agent` call that started the teammate. |
+| `agent-result.sh` | Hooks that return a teammate's final answer as the result of the `Agent` call that started the teammate. The hooks also publish each final answer for the `teammate-report` mod. |
 | `mods/teammates-only` | A mod. It refuses every agent that is not a teammate, in the lead and in each teammate. |
-| `mods/teammate-report` | A mod. It consumes the idle notification that repeats a report the lead already received as a result. |
+| `mods/teammate-report` | A mod. It consumes the idle notification that repeats a report the lead already received as a result. It replaces any other idle notification that cut the report with the full report. |
 | `team-panes.sh` | Hooks that hide a finished teammate's pane, bring the pane back, and close the layout when the lead exits. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
 | `statusline.sh` | Prints your own status line and then the lab row. |
@@ -66,14 +66,16 @@ The launcher passes any other arguments to `claude`. Outside tmux, Claude Code o
 
 [Design decisions](docs/decisions.md) gives the reason for each part and the measurement behind it.
 
-## Check the mods
+## Check the mods and the hooks
 
 ```bash
 claude plugin validate mods/run-block
 claude plugin test mods/run-block
 claude plugin validate mods/teammate-report
+claude plugin test mods/teammate-report
 claude plugin validate mods/teammates-only
 claude plugin test mods/teammates-only
+bash tests/agent-result.test.sh
 ```
 
 ## Limits
@@ -82,6 +84,7 @@ claude plugin test mods/teammates-only
 - A teammate starts with the lead's permission mode. If the lead skips permission prompts, every teammate skips them too.
 - A lab session turns off agent view, so `claude agents`, `--bg`, and `/background` do not work in it. With agent view on, the left arrow on an empty prompt moves the session out of its tmux pane.
 - An `Agent` call waits up to 55 minutes for its teammate. After that, the report arrives as a message.
+- `run_in_background` has no effect on an `Agent` call. The `Agent` tool of this Claude Code version has no such parameter, so every call waits for its teammate.
 - A teammate cannot start agents of its own.
 - A skill that runs in a forked subagent still uses the 5-minute cache. So do Claude Code's own helper requests, such as compaction.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
