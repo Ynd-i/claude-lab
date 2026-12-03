@@ -92,6 +92,16 @@ With agent view on, the left arrow on an empty prompt moves the session to Claud
 
 Claude Code ships a command named `run`. `claude plugin validate` refuses a mod that registers that name.
 
+## The usage report reads the transcripts
+
+Claude Code writes the usage of each request to the session's transcript, with the cache writes split into the 5-minute and the 1-hour cache. `usage.sh` adds those figures for the lead, for each teammate, and for each side agent in a session's `subagents` folder. A teammate's transcript names its team, and the team is named after the first 8 characters of the lead's session id.
+
+The usage of a request is on every row of its message. One lead had 37 such rows for 14 requests, so the report counts each message once.
+
+A request that comes more than 5 minutes after the agent's last one shows whether the cache lasted. The report calls it cold when it wrote more to the cache than it read.
+
+The subscription's meter is not in a transcript. The status line receives it, so `statusline.sh` notes each new value, and the report shows the first and the last.
+
 ## Token cost of a teammate
 
 For the same audit task, a subagent cost 72,553 weighted units and a teammate cost 80,866. One unit is the price of one uncached input token. The weights were 2 for a 1-hour cache write, 1.25 for a 5-minute cache write, 0.1 for a cache read, and 5 for output.
