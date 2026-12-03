@@ -45,7 +45,11 @@ Keep the work in this session only when:
   next steps.
 - Size each piece so one teammate can finish it alone. A teammate cannot start
   agents of its own.
-- Never give two teammates the same file to edit.
+- Never give two teammates the same file to edit in one checkout. To give a
+  teammate a checkout of its own, pass `isolation: "worktree"`: it works in a
+  git worktree on its own branch and names the branch in its report. The
+  worktree is destroyed when the teammate is stopped. The branch stays while it
+  has work that your checkout lacks.
 
 ## While teammates work
 

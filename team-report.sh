@@ -8,7 +8,9 @@
 #   the answer as <dir>/<name>@<team>.report.
 # - In the lead, PostToolUse on Agent records the team's name as
 #   <dir>/<lead session>/team. The mod knows the lead's session and the
-#   teammate's name, and finds the report through that file.
+#   teammate's name, and finds the report through that file. The hook also
+#   files the note of a worktree that guard-agent.sh made for the call under
+#   the teammate's name, where team-worktree.sh looks for it.
 dir="/tmp/claude-lab-$(id -u)"
 input=$(cat)
 field() { jq -r "$1 // empty" <<<"$input"; }
@@ -29,6 +31,8 @@ case "$(field .hook_event_name)" in
     id=$(field .tool_response.agent_id)
     mkdir -p "$dir/$(field .session_id)"
     echo "${id#*@}" >"$dir/$(field .session_id)/team"
+    note="$dir/$(field .session_id)/$(field .tool_use_id).worktree"
+    [ ! -f "$note" ] || mv "$note" "$dir/$id.worktree"
     find "$dir" -type f -mtime +1 -delete 2>/dev/null
     ;;
 esac
