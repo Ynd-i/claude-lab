@@ -8,8 +8,8 @@ This project is unofficial and is not affiliated with Anthropic. It is a beta. I
 
 - **Every agent is a teammate.** On a Claude subscription, an ordinary subagent keeps its prompt cache for 5 minutes. A main conversation keeps its prompt cache for 1 hour. In a lab session, each `Agent` call starts a teammate. A teammate is a separate Claude Code process, so it counts as a main conversation. A mod refuses every other agent, such as a workflow's agents or a `/fork`.
 - **A teammate's report arrives whole.** An `Agent` call returns at once, as in plain Claude Code, and the report arrives later as a message. Claude Code cuts that message at 4,000 characters. A lab session delivers the full report.
-- **Teammates work in tmux panes.** `claude-lab ui` opens a tmux layout with the lead session on the left. A finished teammate moves to a background tmux window. The teammate returns to the layout when it gets more work.
-- **Claude splits work by default.** An addition to the system prompt tells Claude to give each independent piece of a request to its own teammate.
+- **Teammates work in tmux panes.** `claude-lab ui` opens a tmux layout with the lead session on the left. A finished teammate moves to a background tmux window. The teammate returns to the layout when it gets more work. The number of teammates has no cap: when the lead's window is full, the oldest teammates move to background windows and keep working.
+- **Claude splits work by default.** An addition to the system prompt tells Claude to give each independent piece of a request to its own teammate. A skill's own rules on agents win over that default.
 - **`/run-block` runs a suggested command.** The command lists the shell code blocks of the latest reply in a pane. You pick a block with a number key and confirm before the block runs.
 - **The status line gets a second row.** The row shows the session name, the cache lifetime, the pull request state, and the weekly usage.
 
@@ -59,7 +59,7 @@ The launcher passes any other arguments to `claude`. Outside tmux, Claude Code o
 | `team-report.sh` | Hooks that keep each teammate's final answer for the `teammate-report` mod. |
 | `mods/teammates-only` | A mod. It refuses every agent that is not a teammate, in the lead and in each teammate. |
 | `mods/teammate-report` | A mod. It replaces an idle notification that cut a teammate's report with the full report. |
-| `team-panes.sh` | Hooks that hide a finished teammate's pane, bring the pane back, and close the layout when the lead exits. |
+| `team-panes.sh` | Hooks that hide a finished teammate's pane, bring the pane back, make room for a new teammate, and close the layout when the lead exits. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
 | `statusline.sh` | Prints your own status line and then the lab row. |
 | `mods/run-block` | The `/run-block` command and its pane. |
@@ -76,6 +76,7 @@ claude plugin test mods/teammate-report
 claude plugin validate mods/teammates-only
 claude plugin test mods/teammates-only
 bash tests/team-report.test.sh
+bash tests/team-panes.test.sh
 ```
 
 ## Limits
@@ -85,6 +86,7 @@ bash tests/team-report.test.sh
 - A lab session turns off agent view, so `claude agents`, `--bg`, and `/background` do not work in it. With agent view on, the left arrow on an empty prompt moves the session out of its tmux pane.
 - Each report starts a new turn in the lead. With three teammates, the lead takes three short turns before its full reply.
 - A teammate cannot start agents of its own.
+- An `Agent` call with `isolation` is refused. Claude Code starts that call as an ordinary subagent, not as a teammate. Each teammate therefore works in the lead's checkout.
 - A skill that runs in a forked subagent still uses the 5-minute cache. So do Claude Code's own helper requests, such as compaction.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
 

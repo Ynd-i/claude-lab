@@ -16,6 +16,8 @@ Claude often calls `Agent` without a `name`, and an unnamed call starts an ordin
 
 A teammate cannot start teammates. Before the guard, an `Agent` call from a teammate started a subagent that wrote 21,092 tokens to the 5-minute cache. The guard refuses an `Agent` call from a teammate, and it refuses workflows.
 
+The hook keeps the other fields of the call. A teammate that a Haiku lead started with `model: "sonnet"` ran on Sonnet. A call with `isolation: "worktree"` starts no teammate: Claude Code starts an ordinary subagent, and the `teammates-only` mod refuses it.
+
 ## A mod refuses every other agent
 
 `guard-agent.sh` sees only the `Agent` and `Workflow` tool calls. A command fork such as `/fork` starts a subagent without a tool call. The `teammates-only` mod hooks `agent.spawn`, which fires for each agent that Claude Code starts, and refuses each agent that is not a teammate. In a lab session with the mod, `/fork` answered "The teammates-only plugin declined the fork".
@@ -53,6 +55,14 @@ The hook compares the tmux server pid in `$TMUX` with the pid of the running ser
 ## Dispatch is the default for independent pieces
 
 A first wording left the choice to Claude, and Claude did the work itself in two runs. The rule in `dispatch.md` now makes dispatch the default for two or more independent pieces. Claude dispatched three separate investigations in three of three runs. A single-pass check of three files stayed in the lead in four of four runs.
+
+An earlier wording capped a dispatch at three teammates. The cap was removed, and the prompt now says that a skill's own rules on agents win over the defaults. A request for a workflow with 10 workers started 10 teammates.
+
+## The lead's window has room for one more teammate
+
+Claude Code makes a teammate by splitting a pane of the lead's window. When no pane can be split, the `Agent` call fails with "no space for new pane". In a window of 120 columns and 24 rows, tmux refused 10 of 27 calls, and the lead did not always retry.
+
+Before the lead starts a teammate, `team-panes.sh` moves the oldest teammates to background windows until one more fits. The window's room is the number of teammates that fit with 3 rows each, the least that tmux can split again. A teammate in a background window keeps working, and it returns when the window has room. With the hook, 14 of 14 calls in one message started a teammate. Six teammates were visible with 3 rows each, and eight worked in background windows.
 
 ## A guard blocks `tmux kill-*` on the layout's own server
 
