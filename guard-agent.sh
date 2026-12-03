@@ -5,7 +5,7 @@
 # as a main conversation, cached for an hour on a subscription.
 # - An Agent call from the lead always starts a teammate. Without a name it
 #   would start an ordinary subagent, so the hook adds one. It also ends the
-#   brief with how to report: agent-result.sh returns the teammate's final
+#   brief with how to report: team-report.sh returns the teammate's final
 #   answer as the call's result, and a report sent as a message as well would
 #   reach the lead twice.
 # - An Agent call from a teammate is refused: a teammate cannot start teammates.

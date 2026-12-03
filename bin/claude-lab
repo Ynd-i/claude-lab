@@ -37,7 +37,7 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
   --arg guard "bash \"$lab/guard-tmux.sh\"" \
   --arg agents "bash \"$lab/guard-agent.sh\"" \
   --arg panes "bash \"$lab/team-panes.sh\"" \
-  --arg result "bash \"$lab/agent-result.sh\"" '
+  --arg result "bash \"$lab/team-report.sh\"" '
   [{ type: "command", command: $panes }] as $team
   | [{ type: "command", command: $result }] as $report
   | {
