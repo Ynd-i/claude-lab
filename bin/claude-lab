@@ -37,7 +37,8 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
   --arg guard "bash \"$lab/guard-tmux.sh\"" \
   --arg agents "bash \"$lab/guard-agent.sh\"" \
   --arg panes "bash \"$lab/team-panes.sh\"" \
-  --arg result "bash \"$lab/team-report.sh\"" '
+  --arg result "bash \"$lab/team-report.sh\"" \
+  --arg worktrees "bash \"$lab/team-worktree.sh\"" --arg pid "$$" '
   [{ type: "command", command: $panes }] as $team
   | [{ type: "command", command: $result }] as $report
   | {
@@ -55,13 +56,19 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
       ],
       Stop: [{ hooks: ($team + $report) }],
       TeammateIdle: [{ hooks: ($team + $report) }],
-      SessionEnd: [{ hooks: $team }]
+      SessionEnd: [{ hooks: ([{ type: "command", command: $worktrees }] + $team) }]
     },
     env: {
+      CLAUDE_LAB_PID: $pid,
       CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
     }
   }')"
+
+# exec keeps this pid, so CLAUDE_LAB_PID names the claude process that owns the
+# worktrees it makes for teammates. A lead that ended without its hook left
+# its worktrees behind: the sweep destroys those.
+bash "$lab/team-worktree.sh" sweep "$PWD" >/dev/null 2>&1 &
 
 exec claude --plugin-dir "$lab/mods/run-block" \
   --plugin-dir "$lab/mods/teammates-only" \

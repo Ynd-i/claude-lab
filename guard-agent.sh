@@ -19,18 +19,37 @@ rule="would run on the 5-minute prompt cache, which this session does not allow"
 case "$verdict" in
   lead)
     # A missing name becomes the first three words of the call's description.
-    # updatedInput replaces the whole input, so the other fields are kept.
-    jq -c --arg ending "End with your result as your final answer. It is delivered to the caller automatically, so do not also send it as a message." '
+    name=$(jq -r '
       (.tool_input.description // .tool_input.subagent_type // ""
         | ascii_downcase | [scan("[a-z0-9]+")]
         | map(select(IN("a", "an", "and", "the", "of", "for", "in", "on", "to", "with") | not))
         | .[0:3] | join("-") | .[0:24]) as $slug
+      | if (.tool_input.name // "") != "" then .tool_input.name
+        elif $slug == "" then "agent" else $slug end' <<<"$input")
+    # A teammate has no isolation: Claude Code starts a call that asks for it as
+    # an ordinary subagent. For a worktree, team-worktree.sh makes one, the
+    # field is dropped, and the brief tells the teammate to work there.
+    place=
+    if [ "$(jq -r '.tool_input.isolation // empty' <<<"$input")" = worktree ]; then
+      lab="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+      folder=$(printf '%s' "$name" | tr -c 'A-Za-z0-9_-' '-')
+      if ! worktree=$(bash "$lab/team-worktree.sh" create "$(jq -r '.cwd' <<<"$input")" "$folder"); then
+        echo "Blocked: no git worktree could be made for this teammate. Start it without isolation only if no other teammate edits the same files." >&2
+        exit 2
+      fi
+      notes="/tmp/claude-lab-$(id -u)/$(jq -r '.session_id' <<<"$input")"
+      (umask 077 && mkdir -p "$notes" &&
+        echo "$worktree" >"$notes/$(jq -r '.tool_use_id' <<<"$input").worktree")
+      place="Work only in the git worktree at $worktree. It is on its own branch, lab/${worktree##*/}, and starts at the commit that the lead has checked out. Change into that folder first, and read and edit only files under it. Commit your work on that branch before you finish. Name the branch in your final answer."
+    fi
+    # updatedInput replaces the whole input, so the other fields are kept.
+    jq -c --arg name "$name" --arg place "$place" --arg ending "End with your result as your final answer. It is delivered to the caller automatically, so do not also send it as a message." '
+      .tool_input as $call
       | {hookSpecificOutput: {
           hookEventName: "PreToolUse",
-          updatedInput: (.tool_input + {
-            name: (if (.tool_input.name // "") != "" then .tool_input.name
-              elif $slug == "" then "agent" else $slug end),
-            prompt: ((.tool_input.prompt // "") + "\n\n" + $ending)
+          updatedInput: (($call | if $place == "" then . else del(.isolation) end) + {
+            name: $name,
+            prompt: ([$call.prompt // "", $place, $ending] | map(select(. != "")) | join("\n\n"))
           })
         }}' <<<"$input"
     exit 0 ;;
