@@ -10,6 +10,17 @@ if [ -n "$base" ]; then
   printf '\n'
 fi
 
+# usage.sh reports how far the subscription's meter moved during a session. It
+# reads the first and the last line of this file: "<5-hour %> <7-day %>".
+meter=$(printf '%s' "$input" | jq -r 'select(.session_id != null and .rate_limits != null)
+  | "\(.session_id) \(.rate_limits.five_hour.used_percentage // "-") \(.rate_limits.seven_day.used_percentage // "-")"' 2>/dev/null)
+if [ -n "$meter" ]; then
+  notes="/tmp/claude-lab-$(id -u)"
+  (umask 077 && mkdir -p "$notes")
+  [ "$(tail -n 1 "$notes/${meter%% *}.meter" 2>/dev/null)" = "${meter#* }" ] ||
+    echo "${meter#* }" >>"$notes/${meter%% *}.meter"
+fi
+
 # Every segment is optional; jq prints one line per field that is present.
 # expires_at can be null, so the minutes are dropped rather than guessed.
 segments=$(printf '%s' "$input" | jq -r '
