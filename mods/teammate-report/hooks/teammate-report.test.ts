@@ -16,15 +16,22 @@ const idle = (result: string) =>
 const delivery = (text: string) =>
   ({ origin: { kind: 'peer', teammate: 'api-tests', isVerified: false }, text }) as const
 
-// Stands in for the engine beneath the mod. `state` is what the lab's state
-// folder answers: 0 a live Agent call took the report, 4 the saved report is on
-// standard output, 3 neither.
-const engine = (on: On, state: { exitCode: number; stdout: string }) => {
+// Stands in for the engine beneath the mod. `published` is the report that
+// team-report.sh keeps for the teammate, or undefined when it keeps none.
+const engine = (on: On, published?: string) => {
   const seen = { queued: [] as string[], runs: 0 }
   on('session.id', () => ({ value: 'lead-session' }))
   on('process.run', () => {
     seen.runs += 1
-    return { value: { ...state, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return {
+      value: {
+        exitCode: published === undefined ? 1 : 0,
+        stdout: published ?? '',
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
   })
   on('session.receive', (_, e) => {
     seen.queued.push(e.text)
@@ -33,15 +40,8 @@ const engine = (on: On, state: { exitCode: number; stdout: string }) => {
   return seen
 }
 
-test('a report that the Agent call already returned is consumed', async ($, on) => {
-  const seen = engine(on, { exitCode: 0, stdout: '' })
-  const result = await $.session.receive(delivery(idle(CUT)))
-  expect(result.consumed).toBeDefined()
-  expect(seen.queued).toEqual([])
-})
-
-test('a cut report reaches the lead as the saved full report', async ($, on) => {
-  const seen = engine(on, { exitCode: 4, stdout: FULL })
+test('a cut report reaches the lead as the published full report', async ($, on) => {
+  const seen = engine(on, FULL)
   await $.session.receive(delivery(idle(CUT)))
   expect(seen.queued.length).toBe(1)
   expect(seen.queued[0]).toContain(FULL)
@@ -50,19 +50,25 @@ test('a cut report reaches the lead as the saved full report', async ($, on) => 
 })
 
 test('a notification that has the whole report passes unchanged', async ($, on) => {
-  const seen = engine(on, { exitCode: 4, stdout: FULL })
+  const seen = engine(on, FULL)
   await $.session.receive(delivery(idle(FULL)))
   expect(seen.queued).toEqual([idle(FULL)])
 })
 
-test('a notification with no saved report passes unchanged', async ($, on) => {
-  const seen = engine(on, { exitCode: 3, stdout: '' })
+test('a notification with no published report passes unchanged', async ($, on) => {
+  const seen = engine(on)
+  await $.session.receive(delivery(idle(CUT)))
+  expect(seen.queued).toEqual([idle(CUT)])
+})
+
+test('an empty published report does not replace the notification', async ($, on) => {
+  const seen = engine(on, '')
   await $.session.receive(delivery(idle(CUT)))
   expect(seen.queued).toEqual([idle(CUT)])
 })
 
 test('any other message passes unchanged and the state folder is not read', async ($, on) => {
-  const seen = engine(on, { exitCode: 4, stdout: FULL })
+  const seen = engine(on, FULL)
   await $.session.receive(delivery('hello'))
   expect(seen.queued).toEqual(['hello'])
   expect(seen.runs).toBe(0)
