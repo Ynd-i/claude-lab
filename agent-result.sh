@@ -10,6 +10,12 @@
 #   <dir>/<lead session>/<name>.waiting with its own pid. The same report also
 #   reaches the lead as an idle notification. The teammate-report mod consumes
 #   that notification when it finds the file, and removes the file.
+# - A report that no call waits for (a follow-up, a call that gave up after 55
+#   minutes) reaches the lead only as the idle notification, which Claude Code
+#   cuts at 4,000 characters. The mod finds the published report through
+#   <dir>/<lead session>/team and sends it in place of a cut notification.
+# - Every call waits. The Agent tool of an agent-teams session has no
+#   run_in_background, and Claude Code drops the parameter before any hook.
 dir="/tmp/claude-lab-$(id -u)"
 input=$(cat)
 field() { jq -r "$1 // empty" <<<"$input"; }
@@ -38,18 +44,10 @@ case "$(field .hook_event_name)" in
   TeammateIdle)
     answer="$dir/$(field .session_id).answer"
     [ -f "$answer" ] || exit 0
-    # Publish only while a lead's hook waits for this teammate. The answer to a
-    # follow-up reaches the lead as a message and needs no file.
-    if compgen -G "$dir/*/$(field .teammate_name).waiting" >/dev/null; then
-      mv "$answer" "$dir/$(field .teammate_name)@$(field .team_name).report"
-    else
-      rm -f "$answer"
-    fi
+    mv "$answer" "$dir/$(field .teammate_name)@$(field .team_name).report"
     ;;
   PostToolUse)
     [ "$(field .tool_response.status)" = teammate_spawned ] || exit 0
-    # run_in_background keeps its meaning: the report arrives later as a message.
-    [ "$(field .tool_input.run_in_background)" != true ] || exit 0
     id=$(field .tool_response.agent_id)
     pane=$(field .tool_response.tmux_pane_id)
     report="$dir/$id.report"
@@ -57,6 +55,7 @@ case "$(field .hook_event_name)" in
     mkdir -p "${waiting%/*}"
     find "$dir" -type f -mtime +1 -delete 2>/dev/null
     rm -f "$report"
+    echo "${id#*@}" >"${waiting%/*}/team"
     echo $$ >"$waiting"
     trap 'rm -f "$waiting"' EXIT
 

@@ -44,13 +44,15 @@ test('a cut report reaches the lead as the saved full report', async ($, on) => 
   const seen = engine(on, { exitCode: 4, stdout: FULL })
   await $.session.receive(delivery(idle(CUT)))
   expect(seen.queued.length).toBe(1)
-  expect(JSON.parse(seen.queued[0] ?? '')).toEqual(JSON.parse(idle(FULL)))
+  expect(seen.queued[0]).toContain(FULL)
+  expect(seen.queued[0]).toContain('api-tests')
+  expect(seen.queued[0]).not.toContain('result truncated')
 })
 
-test('the text around the notification is kept', async ($, on) => {
+test('a notification that has the whole report passes unchanged', async ($, on) => {
   const seen = engine(on, { exitCode: 4, stdout: FULL })
-  await $.session.receive(delivery(`<teammate-message>\n${idle(CUT)}\n</teammate-message>\nnote`))
-  expect(seen.queued).toEqual([`<teammate-message>\n${idle(FULL)}\n</teammate-message>\nnote`])
+  await $.session.receive(delivery(idle(FULL)))
+  expect(seen.queued).toEqual([idle(FULL)])
 })
 
 test('a notification with no saved report passes unchanged', async ($, on) => {

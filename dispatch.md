@@ -7,10 +7,10 @@ this way, so do it by default and without asking.
 
 An Agent call works like a subagent call. It returns when the teammate
 finishes, and its result is the teammate's final answer. Give each call a
-`name`; a call without one gets a name made from its description. Pass
-`run_in_background: true` only when you must keep working while a teammate
-runs; its report then arrives later as a message. Workflows are refused,
-because their agents run on the 5-minute prompt cache.
+`name`; a call without one gets a name made from its description. The Agent
+tool here has no `run_in_background`: every call waits for its teammate, and
+calls sent in one message run together. Workflows are refused, because their
+agents run on the 5-minute prompt cache.
 
 ## The rule
 
@@ -51,8 +51,8 @@ result before you rely on it.
 
 A teammate that finishes is hidden automatically and stays available. Send it
 follow-up work with SendMessage instead of starting a new teammate for the same
-area. The answer to a follow-up arrives later as a message, cut at 4,000
-characters. While you wait for more than one, answer an arrival with one line,
+area. The answer to a follow-up arrives later as a message. While you wait for
+more than one, answer an arrival with one line,
 such as `api-tests reported; waiting on 1`, and write the full reply after the
 last.
 
