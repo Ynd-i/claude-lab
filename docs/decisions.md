@@ -100,7 +100,17 @@ The usage of a request is on every row of its message. One lead had 37 such rows
 
 A request that comes more than 5 minutes after the agent's last one shows whether the cache lasted. The report calls it cold when it wrote more to the cache than it read.
 
-The subscription's meter is not in a transcript. The status line receives it, so `statusline.sh` notes each new value, and the report shows the first and the last.
+The subscription's meter is not in a transcript. The status line receives it, so `statusline.sh` notes each new value with its time, and the report shows the first and the last.
+
+## A lab session leaves a usage record
+
+The report alone could not answer "does the lab suit this work?" in a later session. It was computed on request, the meter figures left `/tmp` after a day, and its output had no request times. So the lead's `SessionEnd` hook saves a record, and `claude-lab usage --save` writes the same file at any time.
+
+The record is one Markdown file, written for a reader with no other context. It explains its terms, then gives the report, every request, the meter at each change, and the refused calls. The requests matter most: the gap before each request shows how long an agent waited, which is the case the 1-hour cache exists for.
+
+The estimate against a 5-minute cache counts the requests that came back after 5 to 60 idle minutes and still read the cache. With a 5-minute cache those tokens would be written again at 1.25 units and not read at 0.1. Against that, each 1-hour write costs 2 units and not 1.25. A session of short tasks has a negative net: one test with 14 teammates and no long wait paid 268k units more. A real task with long script runs is what the record is meant to measure.
+
+The record leaves out prompt text and reply text, so a file can be shared without the work it describes. The hook saves the record 3 seconds after the lead ends, when the teammates have stopped. Saving twice replaces the file.
 
 ## Token cost of a teammate
 

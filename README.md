@@ -59,6 +59,20 @@ The command reports the newest lab session of the current folder. It prints one 
 
 `claude-lab usage --watch` prints the report again every 5 seconds while a session runs. `claude-lab usage <session id>` reports another session.
 
+### Keep a record for later
+
+When a lab session ends, the launcher saves a record of it in `~/.local/share/claude-lab/usage/`. The file name has the start time, the project folder and the session id, such as `20261203-1211-my-app-e1593dfc.md`. `claude-lab usage --save` writes the record of a session that still runs and prints its path.
+
+A record stands on its own. You can give the file to an agent that knows nothing about claude-lab and ask whether the lab suits your work. It contains:
+
+- an explanation of every column and of what the lab is for;
+- the report above, with an estimate of what the 1-hour cache saved or cost against a 5-minute cache;
+- every request with its time, its tokens, and the seconds since the same agent's request before it;
+- the subscription's meter at each change; and
+- the teammate starts that failed and the calls that the lab refused.
+
+A record has figures, agent names and the project folder's path. It has no prompt text and no reply text. The newest 200 records are kept. Set `CLAUDE_LAB_RECORDS` to save them in another folder.
+
 ## How it works
 
 `bin/claude-lab` builds a settings object and passes it to `claude` with `--settings`. The launcher also passes two `--plugin-dir` folders and `--append-system-prompt`. The launcher writes nothing to `~/.claude`.
@@ -76,7 +90,7 @@ The command reports the newest lab session of the current folder. It prints one 
 | `team-worktree.sh` | Makes a teammate's worktree. As a `SessionEnd` hook, it destroys the worktree of a teammate that ends and every worktree of a lead that ends. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
 | `statusline.sh` | Prints your own status line and then the lab row. It also notes the subscription's meter for `usage.sh`. |
-| `usage.sh` | The `claude-lab usage` report. It reads the transcripts of the lead and its teammates. |
+| `usage.sh` | The `claude-lab usage` report and the saved record. It reads the transcripts of the lead and its teammates. |
 | `mods/run-block` | The `/run-block` command and its pane. |
 
 [Design decisions](docs/decisions.md) gives the reason for each part and the measurement behind it.
@@ -106,7 +120,8 @@ bash tests/usage.test.sh
 - A worktree isolates by instruction. The teammate is told to work only in its worktree, and nothing stops it from editing the lead's checkout. Any other kind of `isolation` is refused.
 - A teammate's branch stays after its worktree is destroyed, unless the lead's checkout already has all its commits. Delete the `lab/` branches that you no longer need.
 - A skill that runs in a forked subagent still uses the 5-minute cache. So do Claude Code's own helper requests, such as compaction.
-- The usage report keeps the meter figures for one day, in `/tmp`. The token figures stay as long as Claude Code keeps the transcripts.
+- A usage record is saved when the lead ends. A session that is killed from outside leaves none: run `claude-lab usage --save <session id>` within a day, while the meter figures are still in `/tmp`.
+- The estimate in a usage record uses the API's prices. The subscription's meter may weigh the tokens differently.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
 
 ## License
