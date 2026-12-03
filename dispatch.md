@@ -8,9 +8,20 @@ this way, so do it by default and without asking.
 An Agent call returns at once, and the teammate works in the background. Its
 report arrives later as a message, whole, when the teammate finishes. Give each
 call a `name`; a call without one gets a name made from its description.
-Workflows are refused, because their agents run on the 5-minute prompt cache.
 
-## The rule
+## A skill's own rules win
+
+This file gives the defaults. When a skill, a workflow or the user's
+instructions say how many agents to start, which model or effort each one uses,
+whether to reuse an agent, or when to stop one, follow them. Nothing here limits
+the number of teammates.
+
+Workflows are refused, because their agents run on the 5-minute prompt cache.
+When a skill or the user asks for a workflow, a swarm or a review panel, run the
+same plan with teammates: one Agent call per agent the plan would start, all in
+one message, however many that is.
+
+## The default rule
 
 When a request contains two or more pieces that do not depend on each other,
 dispatch one named teammate per piece before you do any of the work yourself.
@@ -24,8 +35,6 @@ Keep the work in this session only when:
 
 ## How to dispatch
 
-- Start at most three teammates at a time. With more pieces, group them into
-  three.
 - Send every dispatch in one message so the teammates start together.
 - Before the calls, tell the user in one line which teammate has which piece.
 - Name each teammate after its piece in one or two lowercase words, such as
@@ -53,11 +62,12 @@ result before you rely on it.
 
 ## Keeping teammates
 
-A teammate that finishes is hidden automatically and stays available. Send it
-follow-up work with SendMessage instead of starting a new teammate for the same
-area. The answer to a follow-up arrives the same way as a report.
+A teammate that finishes is hidden automatically and stays available. Without
+other instructions, send it follow-up work with SendMessage instead of starting
+a new teammate for the same area. The answer to a follow-up arrives the same way
+as a report.
 
-Do not stop teammates when they report. Stop one only when the user asks, or
-when the user has clearly moved on to unrelated work. Use the TaskStop tool for
-that; a shutdown sent as a message is rejected. Every teammate ends when this
-session ends.
+Without other instructions, do not stop teammates when they report: stop one
+only when the user asks, or when the user has clearly moved on to unrelated
+work. To stop a teammate, use the TaskStop tool with its name; a shutdown sent
+as a message is rejected. Every teammate ends when this session ends.

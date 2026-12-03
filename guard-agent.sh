@@ -35,7 +35,7 @@ case "$verdict" in
         }}' <<<"$input"
     exit 0 ;;
   workflow)
-    echo "Blocked: workflow agents $rule. Dispatch named teammates instead." >&2 ;;
+    echo "Blocked: workflow agents $rule. Run the same plan with named teammates: one Agent call per agent the workflow would start, all in one message." >&2 ;;
   inside-agent)
     echo "Blocked: an agent started from here $rule. Do the work yourself, or end with a note that it needs another teammate." >&2 ;;
 esac
