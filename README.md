@@ -49,6 +49,16 @@ claude-lab
 
 The launcher passes any other arguments to `claude`. Outside tmux, Claude Code opens the teammates in a separate tmux session named `claude-swarm`. Only `claude-lab ui` hides a finished teammate and brings it back.
 
+## See what a session costs
+
+```bash
+claude-lab usage
+```
+
+The command reports the newest lab session of the current folder. It prints one row for the lead, one for each teammate, and one for each side agent that Claude Code started inside one of them. Each row gives the requests, the tokens by kind, and a weighted total. The lines below the table name every 5-minute cache write and every agent that came back to an expired cache. The last line shows how far the subscription's 5-hour and 7-day meters moved.
+
+`claude-lab usage --watch` prints the report again every 5 seconds while a session runs. `claude-lab usage <session id>` reports another session.
+
 ## How it works
 
 `bin/claude-lab` builds a settings object and passes it to `claude` with `--settings`. The launcher also passes two `--plugin-dir` folders and `--append-system-prompt`. The launcher writes nothing to `~/.claude`.
@@ -65,7 +75,8 @@ The launcher passes any other arguments to `claude`. Outside tmux, Claude Code o
 | `team-overview.sh` | The pane in the last slot when more teammates work than the window has slots. It lists the teammates without a pane. |
 | `team-worktree.sh` | Makes a teammate's worktree. As a `SessionEnd` hook, it destroys the worktree of a teammate that ends and every worktree of a lead that ends. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
-| `statusline.sh` | Prints your own status line and then the lab row. |
+| `statusline.sh` | Prints your own status line and then the lab row. It also notes the subscription's meter for `usage.sh`. |
+| `usage.sh` | The `claude-lab usage` report. It reads the transcripts of the lead and its teammates. |
 | `mods/run-block` | The `/run-block` command and its pane. |
 
 [Design decisions](docs/decisions.md) gives the reason for each part and the measurement behind it.
@@ -82,6 +93,7 @@ claude plugin test mods/teammates-only
 bash tests/team-report.test.sh
 bash tests/team-panes.test.sh
 bash tests/team-worktree.test.sh
+bash tests/usage.test.sh
 ```
 
 ## Limits
@@ -94,6 +106,7 @@ bash tests/team-worktree.test.sh
 - A worktree isolates by instruction. The teammate is told to work only in its worktree, and nothing stops it from editing the lead's checkout. Any other kind of `isolation` is refused.
 - A teammate's branch stays after its worktree is destroyed, unless the lead's checkout already has all its commits. Delete the `lab/` branches that you no longer need.
 - A skill that runs in a forked subagent still uses the 5-minute cache. So do Claude Code's own helper requests, such as compaction.
+- The usage report keeps the meter figures for one day, in `/tmp`. The token figures stay as long as Claude Code keeps the transcripts.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
 
 ## License
