@@ -51,7 +51,7 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
         { matcher: "*", hooks: $team }
       ],
       PostToolUse: [
-        { matcher: "Agent|Task", hooks: [{ type: "command", command: $result, timeout: 3600 }] }
+        { matcher: "Agent|Task", hooks: $report }
       ],
       Stop: [{ hooks: ($team + $report) }],
       TeammateIdle: [{ hooks: ($team + $report) }],
