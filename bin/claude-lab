@@ -44,7 +44,8 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
   --arg agents "bash \"$lab/guard-agent.sh\"" \
   --arg panes "bash \"$lab/team-panes.sh\"" \
   --arg result "bash \"$lab/team-report.sh\"" \
-  --arg worktrees "bash \"$lab/team-worktree.sh\"" --arg pid "$$" '
+  --arg worktrees "bash \"$lab/team-worktree.sh\"" --arg pid "$$" \
+  --arg usage "bash \"$lab/usage.sh\" --hook" '
   [{ type: "command", command: $panes }] as $team
   | [{ type: "command", command: $result }] as $report
   | {
@@ -62,7 +63,8 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
       ],
       Stop: [{ hooks: ($team + $report) }],
       TeammateIdle: [{ hooks: ($team + $report) }],
-      SessionEnd: [{ hooks: ([{ type: "command", command: $worktrees }] + $team) }]
+      SessionEnd: [{ hooks: ([{ type: "command", command: $worktrees },
+        { type: "command", command: $usage }] + $team) }]
     },
     env: {
       CLAUDE_LAB_PID: $pid,
