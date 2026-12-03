@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks team-panes.sh on a tmux server of its own: a 120x24 window with the
-# lead on the left, which holds 6 teammates with 3 rows each.
+# Checks team-panes.sh on a tmux server of its own: a window of 120 columns and
+# 24 rows with the lead on the left, which has 6 slots.
 set -u
 lab="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 server="lab-test-$$"
@@ -19,40 +19,56 @@ hook() {
   TMUX="$("${t[@]}" display-message -p '#{socket_path},#{pid},0')" TMUX_PANE="$1" \
     bash "$lab/team-panes.sh" <<<"$2"
 }
-shown() { "${t[@]}" list-panes -t "$lead" -F '#{pane_title}' | grep -c '^mate'; }
+# The titles of the panes beside the lead, top to bottom, on one line.
+beside() { "${t[@]}" list-panes -t "$lead" -F '#{pane_title}' | tail -n +2 | tr '\n' ' '; }
+pane_of() { "${t[@]}" list-panes -s -t test -F '#{pane_id} #{pane_title}' | awk -v n="$1" '$2 == n {print $1}'; }
+# What Claude Code does for a new teammate: a split of the lead's window.
 teammate() {
   local pane
-  pane=$("${t[@]}" split-window -d -P -F '#{pane_id}' -t "$lead" 'sleep 300')
+  pane=$("${t[@]}" split-window -d -h -P -F '#{pane_id}' -t "$lead" 'sleep 300') || return
   "${t[@]}" select-pane -t "$pane" -T "$1"
-  "${t[@]}" select-layout -t "$lead" main-vertical
-  echo "$pane"
+  "${t[@]}" select-pane -t "$lead"
 }
+agent_call='{"hook_event_name": "PreToolUse", "tool_name": "Agent"}'
+tool_call='{"hook_event_name": "PreToolUse", "tool_name": "Bash"}'
 
-lead=$("${t[@]}" new-session -d -P -F '#{pane_id}' -x 120 -y 24 'sleep 300')
+lead=$("${t[@]}" new-session -d -s test -P -F '#{pane_id}' -x 120 -y 24 'sleep 300')
+"${t[@]}" select-pane -t "$lead" -T lead
 "${t[@]}" set -g @lab_lead "$lead"
 "${t[@]}" set -g main-pane-width 30%
-for n in 1 2 3 4 5 6; do teammate "mate$n" >/dev/null; done
-oldest=$("${t[@]}" list-panes -t "$lead" -F '#{pane_id} #{pane_title}' | awk '$2 == "mate1" {print $1}')
 
-hook "$lead" '{"hook_event_name": "PreToolUse", "tool_name": "Bash"}'
-check "another tool of the lead moves no teammate" test "$(shown)" = 6
+started=0
+for n in 1 2 3 4 5 6; do
+  hook "$lead" "$agent_call"
+  teammate "m$n" && started=$((started + 1))
+done
+check "six teammates start and each has a slot" test "$started $(beside)" = "6 m6 m5 m4 m3 m2 m1 "
 
-hook "$lead" '{"hook_event_name": "PreToolUse", "tool_name": "Agent"}'
-check "an Agent call leaves room for one more teammate" test "$(shown)" = 5
-check "the oldest teammate moved to a background window named after it" \
-  test "$("${t[@]}" display-message -p -t "$oldest" '#{window_name}')" = mate1
-check "a teammate fits after the call" "${t[@]}" split-window -d -t "$lead" 'sleep 300'
-"${t[@]}" select-layout -t "$lead" main-vertical
+hook "$lead" "$tool_call"
+check "another tool of the lead changes nothing" test "$(beside)" = "m6 m5 m4 m3 m2 m1 "
 
-hook "$oldest" '{"hook_event_name": "PreToolUse", "tool_name": "Bash"}'
-check "a hidden teammate stays hidden while the window is full" \
-  test "$("${t[@]}" display-message -p -t "$oldest" '#{window_name}')" = mate1
+for n in 7 8 9 10 11 12; do
+  hook "$lead" "$agent_call"
+  teammate "m$n" && started=$((started + 1))
+done
+check "twelve teammates start in a window with six slots" test "$started" = 12
+check "five have a slot and the overview is last" test "$(beside)" = "m12 m11 m10 m9 m8 overview "
+check "the oldest work in background windows named after them" \
+  test "$("${t[@]}" display-message -p -t "$(pane_of m1)" '#{window_name}')" = m1
 
-shown_pane=$("${t[@]}" list-panes -t "$lead" -F '#{pane_id} #{pane_title}' | awk '$2 == "mate2" {print $1}')
-hook "$shown_pane" '{"hook_event_name": "Stop", "teammate_name": "mate2"}'
-hook "$oldest" '{"hook_event_name": "PreToolUse", "tool_name": "Bash"}'
-check "it comes back once a teammate has finished" \
-  test "$("${t[@]}" display-message -p -t "$oldest" '#{window_id}')" = \
-  "$("${t[@]}" display-message -p -t "$lead" '#{window_id}')"
+hook "$(pane_of m1)" "$tool_call"
+check "a teammate without a slot stays there while all slots are taken" \
+  test "$(beside)" = "m12 m11 m10 m9 m8 overview "
+
+hook "$(pane_of m12)" '{"hook_event_name": "Stop", "teammate_name": "m12"}'
+check "the slot of a finished teammate goes to the oldest one waiting" \
+  test "$(beside)" = "m1 m11 m10 m9 m8 overview "
+
+for n in 2 3 4 5 6 7; do hook "$(pane_of "m$n")" '{"hook_event_name": "Stop"}'; done
+check "the overview closes when every working teammate has a slot" \
+  test "$(beside)" = "m1 m11 m10 m9 m8 "
+
+hook "$(pane_of m12)" "$tool_call"
+check "a finished teammate that works again gets a slot" test "$(beside)" = "m12 m1 m11 m10 m9 m8 "
 
 exit "$failed"
