@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks agent-result.sh with the hook inputs Claude Code 2.1.334 sends. The hook
+# Checks team-report.sh with the hook inputs Claude Code 2.1.334 sends. The hook
 # has one state folder, so the test works in it under names no session uses.
 set -u
 lab="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,7 +19,7 @@ check() {
   fi
 }
 # Called by its own name, so that $! is the hook's pid and not a wrapper's.
-hook=(bash "$lab/agent-result.sh")
+hook=(bash "$lab/team-report.sh")
 
 # One turn of the teammate "mate": Stop receives the answer, then TeammateIdle.
 finish() {

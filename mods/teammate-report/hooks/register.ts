@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 
 // A teammate's report reaches the lead as an idle notification, and Claude Code
-// cuts the report in it at 4,000 characters. agent-result.sh publishes the full
+// cuts the report in it at 4,000 characters. team-report.sh publishes the full
 // report, and this decides what the lead reads:
 // - While that hook holds an Agent call for the teammate, the report is the
 //   call's result. The hook keeps a file with its pid. This consumes the

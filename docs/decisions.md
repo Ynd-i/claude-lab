@@ -26,7 +26,7 @@ A forked skill starts its agent without `agent.spawn`, so the mod cannot refuse 
 
 ## The teammate's answer is the result of the `Agent` call
 
-Claude Code tells the lead about a finished teammate with an idle notification. Each notification starts a new turn in the lead, so the lead answered once per teammate. `agent-result.sh` holds the `Agent` call until the teammate's `Stop` hook has saved the final answer. Then the hook returns that answer with `updatedToolOutput`, in the shape of a finished subagent's result.
+Claude Code tells the lead about a finished teammate with an idle notification. Each notification starts a new turn in the lead, so the lead answered once per teammate. `team-report.sh` holds the `Agent` call until the teammate's `Stop` hook has saved the final answer. Then the hook returns that answer with `updatedToolOutput`, in the shape of a finished subagent's result.
 
 Calls in one message still start together. A probe held each result for 25 seconds, and all three teammates started within 2 seconds.
 

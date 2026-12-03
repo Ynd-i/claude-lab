@@ -56,7 +56,7 @@ The launcher passes any other arguments to `claude`. Outside tmux, Claude Code o
 | `bin/claude-lab` | Starts `claude` with the lab settings. With `ui`, it first creates the tmux layout. |
 | `dispatch.md` | The system prompt addition. It tells Claude when and how to dispatch teammates. |
 | `guard-agent.sh` | A `PreToolUse` hook. It gives an unnamed `Agent` call a name, so the call starts a teammate. It refuses an `Agent` call from a teammate, and it refuses workflows. |
-| `agent-result.sh` | Hooks that return a teammate's final answer as the result of the `Agent` call that started the teammate. The hooks also publish each final answer for the `teammate-report` mod. |
+| `team-report.sh` | Hooks that return a teammate's final answer as the result of the `Agent` call that started the teammate. The hooks also publish each final answer for the `teammate-report` mod. |
 | `mods/teammates-only` | A mod. It refuses every agent that is not a teammate, in the lead and in each teammate. |
 | `mods/teammate-report` | A mod. It consumes the idle notification that repeats a report the lead already received as a result. It replaces any other idle notification that cut the report with the full report. |
 | `team-panes.sh` | Hooks that hide a finished teammate's pane, bring the pane back, and close the layout when the lead exits. |
@@ -75,7 +75,7 @@ claude plugin validate mods/teammate-report
 claude plugin test mods/teammate-report
 claude plugin validate mods/teammates-only
 claude plugin test mods/teammates-only
-bash tests/agent-result.test.sh
+bash tests/team-report.test.sh
 ```
 
 ## Limits
