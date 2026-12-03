@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# claude-lab [ui | <claude args>]: one launch of claude with the lab mod, status
-# line, task list and teammate dispatch. Nothing is written to ~/.claude.
+# claude-lab [ui | usage | <claude args>]: one launch of claude with the lab
+# mod, status line, task list and teammate dispatch. Nothing is written to
+# ~/.claude. "usage" reports what a lab session cost: see usage.sh.
 set -euo pipefail
 
 lab="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [ "${1:-}" = usage ]; then
+  shift
+  exec bash "$lab/usage.sh" "$@"
+fi
 
 if [ "${1:-}" = ui ]; then
   tmux_lab=(tmux -L "${CLAUDE_LAB_TMUX:-claude-lab}")
