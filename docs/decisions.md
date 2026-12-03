@@ -20,31 +20,27 @@ A teammate cannot start teammates. Before the guard, an `Agent` call from a team
 
 `guard-agent.sh` sees only the `Agent` and `Workflow` tool calls. A command fork such as `/fork` starts a subagent without a tool call. The `teammates-only` mod hooks `agent.spawn`, which fires for each agent that Claude Code starts, and refuses each agent that is not a teammate. In a lab session with the mod, `/fork` answered "The teammates-only plugin declined the fork".
 
-The mod cannot turn a subagent into a teammate. `agent.spawn` pins the `name` field, and a teammate starts only from a named call. A `tool.call` hook can answer an `Agent` call itself, and `$.agent.spawn` with a `name` starts a pane teammate. A prototype did both, but Claude Code skipped the hook after 10 seconds with "ran past its 10s budget". A teammate often takes longer than that to report. The name therefore comes from the `PreToolUse` hook, and the result comes from the `PostToolUse` hook, which has a 3,600-second timeout.
+The mod cannot turn a subagent into a teammate. `agent.spawn` pins the `name` field, and a teammate starts only from a named call. A `tool.call` hook can answer an `Agent` call itself, and `$.agent.spawn` with a `name` starts a pane teammate. A prototype did both, but Claude Code skipped the hook after 10 seconds with "ran past its 10s budget". A teammate often takes longer than that to report. The name therefore comes from the `PreToolUse` hook.
 
 A forked skill starts its agent without `agent.spawn`, so the mod cannot refuse it.
 
-## The teammate's answer is the result of the `Agent` call
+## An `Agent` call returns at once and the report arrives as a message
 
-Claude Code tells the lead about a finished teammate with an idle notification. Each notification starts a new turn in the lead, so the lead answered once per teammate. `team-report.sh` holds the `Agent` call until the teammate's `Stop` hook has saved the final answer. Then the hook returns that answer with `updatedToolOutput`, in the shape of a finished subagent's result.
+Claude Code tells the lead about a finished teammate with an idle notification that carries the final answer. Plain Claude Code 2.1.334 reports a subagent the same way: its `Agent` tool says that subagents run in the background and that a notification follows.
 
-Calls in one message still start together. A probe held each result for 25 seconds, and all three teammates started within 2 seconds.
+An earlier version held each `Agent` call in a `PostToolUse` hook until the teammate finished, and returned the answer as the call's result. The reason was that each notification starts a new turn in the lead, so the lead answered once per teammate. The hold was removed for three reasons:
 
-The idle notification still arrives. The `teammate-report` mod consumes it in a `session.receive` hook while the lead's hook waits. The mod does not consume the answer to a later follow-up.
+- A lead could not ask for a background call. The `Agent` tool has no `run_in_background` parameter. A model can still write the parameter, but Claude Code drops it before the `PreToolUse` and `PostToolUse` hooks run, and writes the call to the transcript only after those hooks finish. The hold was therefore on every call, and a held lead cannot work while its teammates run.
+- The hold returned a result in the shape of a finished subagent's result, which Claude Code does not document.
+- A hook input without an expected field left the call waiting for 55 minutes. This happened once, for a teammate that was started without `subagent_type`.
 
-An idle notification cuts a report at 4,000 characters. The saved final answer is not cut.
+`dispatch.md` tells the lead to answer an arrival with one line while it waits for more reports.
 
-Every call waits. The `Agent` tool of Claude Code 2.1.334 has no `run_in_background` parameter, in a plain session and in an agent-teams session. A model can still write the parameter. Claude Code drops it before the `PreToolUse` and `PostToolUse` hooks run, and writes the call to the transcript only after those hooks finish. The hooks therefore cannot tell a call that asks for the background from any other call. An earlier check on `tool_input.run_in_background` never matched and was removed.
+## A report arrives in full
 
-The result also gives the teammate's tool calls for the turn and the token usage of its last request. The `Stop` hook reads both from the tail of the teammate's transcript. With `tool_uses: 0` in the result, the lead called a correct report unverified, because the teammate seemed to have read nothing.
+An idle notification cuts a report at 4,000 characters. A 700-line answer of about 6,300 characters arrived cut after line 443.
 
-The `Stop` hook keeps the final answer in every session. The hook input of a teammate that was started without `subagent_type` has no `agent_type` field. An earlier check on that field skipped the answer of such a teammate, and the lead's `Agent` call waited for 55 minutes. Without the check, the same call returned after 8 seconds.
-
-## A report that no call waits for arrives in full
-
-The answer to a follow-up reaches the lead only as an idle notification. So does the report of a call that gave up after 55 minutes. A 700-line answer of about 6,300 characters arrived cut after line 443.
-
-The `TeammateIdle` hook publishes every final answer. When no `Agent` call waits for the teammate, the `teammate-report` mod replaces a notification that lacks part of the report with the published report. The same follow-up then arrived whole. A notification that has the whole report passes unchanged.
+The `Stop` hook keeps the final answer in every session, because the hook input of a teammate does not always say that it is one. The `TeammateIdle` hook publishes the answer under the teammate's name. The `teammate-report` mod replaces a notification that lacks part of the report with the published report. The same answer then arrived whole. A notification that has the whole report passes unchanged.
 
 The replacement is plain text, because the notification cannot carry the report. A rewrite with the full report in the `result` field reached the lead cut at the same place. A rewrite with the report in a second field reached the lead without that field.
 
