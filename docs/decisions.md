@@ -16,7 +16,7 @@ Claude often calls `Agent` without a `name`, and an unnamed call starts an ordin
 
 A teammate cannot start teammates. Before the guard, an `Agent` call from a teammate started a subagent that wrote 21,092 tokens to the 5-minute cache. The guard refuses an `Agent` call from a teammate, and it refuses workflows.
 
-The hook keeps the other fields of the call. A teammate that a Haiku lead started with `model: "sonnet"` ran on Sonnet. A call with `isolation: "worktree"` starts no teammate: Claude Code starts an ordinary subagent, and the `teammates-only` mod refuses it.
+The hook keeps the other fields of the call. A teammate that a Haiku lead started with `model: "sonnet"` ran on Sonnet. A call with `isolation: "worktree"` starts no teammate: Claude Code starts an ordinary subagent, and the `teammates-only` mod refused it. The hook now makes the worktree itself.
 
 ## A mod refuses every other agent
 
@@ -58,11 +58,23 @@ A first wording left the choice to Claude, and Claude did the work itself in two
 
 An earlier wording capped a dispatch at three teammates. The cap was removed, and the prompt now says that a skill's own rules on agents win over the defaults. A request for a workflow with 10 workers started 10 teammates.
 
-## The lead's window has room for one more teammate
+## A teammate's worktree is made by the hook and destroyed with the teammate
+
+Skills give each agent that writes files its own worktree, so that parallel writers do not share a checkout. For a call with `isolation: "worktree"`, `guard-agent.sh` makes a git worktree on a new branch at the lead's commit, drops the field, and tells the teammate in its brief to work only there. Two teammates on Haiku each wrote a file in their own worktree, and the lead's checkout stayed clean.
+
+A worktree is a full checkout, so it is destroyed as early as it is safe. The teammate's `SessionEnd` hook destroys it when the teammate is stopped: after a `TaskStop`, the folder was gone within 6 seconds. The lead's `SessionEnd` hook destroys every worktree that the lead still owns: the folder was gone within 4 seconds of the lead's exit. A lead that ends without its hook leaves worktrees behind, and the next launch in the same repository destroys those. The launcher exports the pid of the lead's process, and a worktree's folder names that pid, so a sweep can tell a lead that is gone.
+
+Destroying does not lose work. Uncommitted changes are first committed on the teammate's branch: a file that a teammate left uncommitted was on its branch after the lead's exit. The branch is deleted only when the lead's checkout already has all its commits.
+
+The isolation is an instruction, not a barrier. A teammate's process still starts in the lead's checkout, because Claude Code gives a teammate no working directory of its own.
+
+## Working teammates have slots beside the lead
 
 Claude Code makes a teammate by splitting a pane of the lead's window. When no pane can be split, the `Agent` call fails with "no space for new pane". In a window of 120 columns and 24 rows, tmux refused 10 of 27 calls, and the lead did not always retry.
 
-Before the lead starts a teammate, `team-panes.sh` moves the oldest teammates to background windows until one more fits. The window's room is the number of teammates that fit with 3 rows each, the least that tmux can split again. A teammate in a background window keeps working, and it returns when the window has room. With the hook, 14 of 14 calls in one message started a teammate. Six teammates were visible with 3 rows each, and eight worked in background windows.
+The lead's window has slots: as many panes as fit with 3 rows each, the least that tmux can split again, and at most 9. `team-panes.sh` gives each working teammate a slot. With more working teammates than slots, the last slot is an overview that lists the others, and those work in background windows. Before the lead starts a teammate, the hook frees one slot for it. A slot that a finished teammate leaves goes to the oldest working teammate without one.
+
+In a window of 200 columns and 50 rows, 12 of 12 calls in one message started a teammate. Eight teammates had a slot, the overview was the ninth pane, and four teammates worked in background windows.
 
 ## A guard blocks `tmux kill-*` on the layout's own server
 
