@@ -248,6 +248,8 @@ test('TaskStop ends the process and the teammate says nothing more', async ($, o
   const stopped = await $.tool.call({ tool: 'TaskStop', task_id: 'count-lines' })
   expect(stopped.result).toMatchObject({ task_id: 'count-lines' })
   expect(seen.killed).toBe(1)
+  // A stopped teammate reports nothing, not even that it was stopped.
+  await new Promise(resolve => setTimeout(resolve, 20))
   expect(seen.texts).toEqual([])
   const sent = await $.tool.call({ tool: 'SendMessage', to: 'count-lines', message: 'hi' })
   expect(seen.passed).toEqual(['SendMessage'])
