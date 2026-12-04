@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-# claude-lab [ui | usage | <claude args>]: one launch of claude with the lab
-# mod, status line, task list and teammate dispatch. Nothing is written to
-# ~/.claude. "usage" reports what a lab session cost: see usage.sh.
+# claude-lab [ui | usage | desktop | <claude args>]: one launch of claude with
+# the lab mod, status line, task list and teammate dispatch. Nothing is written
+# to ~/.claude. "usage" reports what a lab session cost: see usage.sh.
+# "desktop" starts nothing: it prints the line for the Claude desktop app's
+# environment editor, because the app runs Claude Code without a terminal and
+# so without tmux teammates. See mods/headless-teammates.
 set -euo pipefail
 
 lab="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [ "${1:-}" = desktop ]; then
+  echo "CLAUDE_CODE_PLUGIN_DIRS=$lab/mods/teammates-only:$lab/mods/headless-teammates"
+  exit 0
+fi
 
 if [ "${1:-}" = usage ]; then
   shift
