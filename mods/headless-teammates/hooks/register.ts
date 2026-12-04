@@ -103,16 +103,32 @@ async function leadMode($: EngineInterface): Promise<string> {
 
 // A teammate starts in a clean environment, so that it uses the CLI's own
 // login and not whatever the app that started the lead has set.
+// ANTHROPIC_MODEL is the lead's model. A headless session takes its model from
+// --model, then from its agent's definition, then from this variable, so a
+// teammate inherits the lead's model exactly where a subagent would.
 async function cleanEnv($: EngineInterface, name: string): Promise<string[]> {
-  const [home, user, shell, lang, tmpdir, path] = await Promise.all([
+  const [home, user, shell, lang, tmpdir, path, config, model] = await Promise.all([
     $.env.get('HOME'),
     $.env.get('USER'),
     $.env.get('SHELL'),
     $.env.get('LANG'),
     $.env.get('TMPDIR'),
     $.env.get('PATH'),
+    $.env.get('CLAUDE_CONFIG_DIR'),
+    $.session.model(),
   ])
-  const set = { HOME: home, USER: user, LOGNAME: user, SHELL: shell, LANG: lang, TMPDIR: tmpdir, PATH: path, CLAUDE_LAB_TEAMMATE: name }
+  const set = {
+    HOME: home,
+    USER: user,
+    LOGNAME: user,
+    SHELL: shell,
+    LANG: lang,
+    TMPDIR: tmpdir,
+    PATH: path,
+    CLAUDE_CONFIG_DIR: config,
+    ANTHROPIC_MODEL: model || undefined,
+    CLAUDE_LAB_TEAMMATE: name,
+  }
   return Object.entries(set).flatMap(([key, value]) => (value === undefined ? [] : [`${key}=${value}`]))
 }
 

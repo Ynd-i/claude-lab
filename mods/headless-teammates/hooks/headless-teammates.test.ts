@@ -34,6 +34,7 @@ const engine = (on: On, options: Options = {}) => {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('env.get', (_, e) => ({ value: env[e.name] }))
   on('session.cwd', () => ({ value: '/repo' }))
+  on('session.model', () => ({ value: 'claude-lead-model' }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: '4242' } }))
   on('state.get', () => ({ value: { value: options.mode, version: 1 } }))
   on('fs.read', () => ({ value: 'DISPATCH' }))
@@ -111,6 +112,7 @@ test('a call starts one process with the right arguments and answers at once', a
     'LANG=en_US.UTF-8',
     'TMPDIR=/tmp/me/',
     'PATH=/usr/bin:/bin',
+    'ANTHROPIC_MODEL=claude-lead-model',
     'CLAUDE_LAB_TEAMMATE=count-lines',
     '/opt/claude',
     '-p',
