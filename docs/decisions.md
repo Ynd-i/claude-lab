@@ -76,6 +76,30 @@ The lead's window has slots: as many panes as fit with 3 rows each, the least th
 
 In a window of 200 columns and 50 rows, 12 of 12 calls in one message started a teammate. Eight teammates had a slot, the overview was the ninth pane, and four teammates worked in background windows.
 
+## Without a terminal, an agent runs as a headless process
+
+The Claude desktop app starts its own `claude` with stream-json input and output, so the launcher never runs there. A session without a terminal has no pane teammates. In Claude Code 2.1.334 the function that picks a teammate's mode returns in-process for every non-interactive session, before it reads `teammateMode`. In a run in the app's mode, a named `Agent` call started an ordinary agent, and the `teammates-only` mod refused it.
+
+The cache split is the same as in the CLI. In one session in the desktop app, the lead wrote 159,198 tokens to the 1-hour cache and none to the 5-minute cache. Its subagent wrote 143,119 tokens to the 5-minute cache and none to the 1-hour cache.
+
+A headless `claude -p` process is a main conversation. In 13 runs, a headless teammate wrote 13,000 to 25,000 tokens to the 1-hour cache and none to the 5-minute cache. The 10 leads of those runs wrote none to the 5-minute cache either. So the `headless-teammates` mod runs each `Agent` call of the main conversation as one such process.
+
+The mod answers the `Agent` call in a `tool.call` hook. The answer must have a shape of the Agent tool's own result: a plain text answer failed with "does not match its output shape". The mod returns the shape of an agent that was launched in the background, so the call returns at once, as in the CLI. When the process ends, the mod submits the report as a prompt, which starts a new turn in an idle lead. A report of 700 lines and 6,191 characters arrived whole.
+
+The mod owns the whole life of a teammate: its name, its process, its session id, and its worktree. An earlier sketch had a bash script start the process. A follow-up or a stop would then need the mod and the script to agree about one teammate.
+
+A teammate is working from the moment its call is accepted, before its process exists. The calls of one message run together. Before this rule, two worktree calls with the same description took the same name, and the first report was lost.
+
+The process starts in a clean environment, with the lead's `HOME`, `PATH` and a few more variables. Every measurement above comes from that environment, in which the process uses the login of the `claude` CLI. The environment that the desktop app gives the lead was not tried.
+
+A headless session takes its model from `--model`, then from its agent definition, then from `ANTHROPIC_MODEL`, then from the settings. In three runs, `--model sonnet` won over an agent definition with `model: haiku`, and that definition won over `ANTHROPIC_MODEL`. The mod passes the call's model as `--model` and the lead's model as `ANTHROPIC_MODEL`. A teammate then gets the lead's model in the same cases as a subagent. In a run with a lead on Haiku and settings that name Opus, both teammates ran on Haiku.
+
+The teammate's binary is the lead's own, which the mod reads with `ps` from the lead's process id. `CLAUDE_CODE_EXECPATH` was not set in the session. The lead's permission mode comes from the engine's `mode` state at each start. With a lead in the accept-edits mode, the teammate's transcript had the same mode.
+
+`TaskStop` ends the process. In one run, the teammate's process was gone within 2 seconds of the `TaskStop` call, 88 seconds before its own command would have ended. The end of the session does the same: two worktrees were gone after the session, and both branches stayed with their commits. A follow-up runs `claude -p --resume` with the teammate's session id. The resumed run kept that id, so both runs are in one transcript.
+
+The mod loads through `CLAUDE_CODE_PLUGIN_DIRS`, which the desktop app's environment editor can set. The mod acts only in a session that is not interactive, so it can be loaded in a CLI session without effect. The dispatch rules join the system prompt as a section of their own, because the app cannot pass `--append-system-prompt`.
+
 ## A guard blocks `tmux kill-*` on the layout's own server
 
 A teammate ran a bare `tmux kill-server` during a test and closed the whole layout. `guard-tmux.sh` blocks a `tmux kill-*` command that has no `-L` or `-S`.
