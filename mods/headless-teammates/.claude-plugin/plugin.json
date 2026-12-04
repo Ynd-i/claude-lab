@@ -1,0 +1,5 @@
+{
+  "name": "headless-teammates",
+  "version": "0.1.0",
+  "description": "Runs each Agent call of a session without a terminal as a separate headless claude process, which keeps the 1-hour prompt cache, and delivers its report whole as a new turn."
+}
