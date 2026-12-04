@@ -1,15 +1,15 @@
 import type { On } from 'claude-code'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const CUT = 'row 0001\nrow 0\n[result truncated — ask the agent for the rest via SendMessage]'
 const FULL = 'row 0001\nrow 0002\n"quoted" {braces}\nEND-OF-REPORT'
 
-const idle = (result: string) =>
+const idle = (result: string, idleReason = 'available') =>
   JSON.stringify({
     type: 'idle_notification',
     from: 'api-tests',
     timestamp: '2026-12-03T09:50:47.277Z',
-    idleReason: 'available',
+    idleReason,
     result,
   })
 
@@ -18,8 +18,10 @@ const delivery = (text: string) =>
 
 // Stands in for the engine beneath the mod. `published` is the report that
 // team-report.sh keeps for the teammate, or undefined when it keeps none.
+// `events` lists what reached the engine, in order: each queued message and
+// each teammate stopped.
 const engine = (on: On, published?: string) => {
-  const seen = { queued: [] as string[], runs: 0 }
+  const seen = { queued: [] as string[], runs: 0, events: [] as string[] }
   on('session.id', () => ({ value: 'lead-session' }))
   on('process.run', () => {
     seen.runs += 1
@@ -35,7 +37,12 @@ const engine = (on: On, published?: string) => {
   })
   on('session.receive', (_, e) => {
     seen.queued.push(e.text)
+    seen.events.push('queued')
     return { text: e.text }
+  })
+  on('tool.call', (_, e) => {
+    seen.events.push(`${e.tool} ${String((e as { task_id?: unknown }).task_id)}`)
+    return { result: 'stopped' }
   })
   return seen
 }
@@ -67,9 +74,36 @@ test('an empty published report does not replace the notification', async ($, on
   expect(seen.queued).toEqual([idle(CUT)])
 })
 
-test('any other message passes unchanged and the state folder is not read', async ($, on) => {
+test('any other message passes unchanged and stops no teammate', async ($, on) => {
+  const clock = mock.clock(on)
   const seen = engine(on, FULL)
   await $.session.receive(delivery('hello'))
+  await clock.settle()
   expect(seen.queued).toEqual(['hello'])
   expect(seen.runs).toBe(0)
+  expect(seen.events).toEqual(['queued'])
+})
+
+test('a teammate is stopped after its report reaches the lead', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = engine(on, FULL)
+  await $.session.receive(delivery(idle(CUT)))
+  await clock.settle()
+  expect(seen.events).toEqual(['queued', 'TaskStop api-tests'])
+})
+
+test('a teammate whose report was whole is stopped too', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = engine(on)
+  await $.session.receive(delivery(idle(FULL)))
+  await clock.settle()
+  expect(seen.events).toEqual(['queued', 'TaskStop api-tests'])
+})
+
+test('a teammate the person interrupted in its pane is not stopped', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = engine(on)
+  await $.session.receive(delivery(idle('', 'interrupted')))
+  await clock.settle()
+  expect(seen.events).toEqual(['queued'])
 })

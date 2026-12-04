@@ -48,7 +48,7 @@ Keep the work in this session only when:
 - Never give two teammates the same file to edit in one checkout. To give a
   teammate a checkout of its own, pass `isolation: "worktree"`: it works in a
   git worktree on its own branch and names the branch in its report. The
-  worktree is destroyed when the teammate is stopped. The branch stays while it
+  worktree is destroyed when the teammate ends. The branch stays while it
   has work that your checkout lacks.
 
 ## While teammates work
@@ -64,14 +64,13 @@ Write one message. Give each teammate's result in a few lines under its name,
 or one combined summary when the pieces answer a single question. Check a
 result before you rely on it.
 
-## Keeping teammates
+## When a teammate reports
 
-A teammate that finishes is hidden automatically and stays available. Without
-other instructions, send it follow-up work with SendMessage instead of starting
-a new teammate for the same area. The answer to a follow-up arrives the same way
-as a report.
+A teammate ends once its report reaches you, as a subagent does. Its pane
+closes, and SendMessage no longer reaches it. For follow-up work, start a new
+teammate and put what it needs from the report in its brief, such as the branch
+that holds the work.
 
-Without other instructions, do not stop teammates when they report: stop one
-only when the user asks, or when the user has clearly moved on to unrelated
-work. To stop a teammate, use the TaskStop tool with its name; a shutdown sent
-as a message is rejected. Every teammate ends when this session ends.
+To stop a teammate before it reports, use the TaskStop tool with its name; a
+shutdown sent as a message is rejected. Every teammate ends when this session
+ends.
