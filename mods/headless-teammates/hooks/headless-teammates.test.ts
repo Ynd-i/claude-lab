@@ -85,7 +85,11 @@ const engine = (on: On, options: Options = {}) => {
       if (text === undefined) seen.waiting.push(resolve)
       else resolve(text)
     })
-  return { seen, submitted }
+  // A call answers before its process exists: this waits until `count` have started.
+  const spawned = async (count = 1) => {
+    while (seen.spawns.length < count) await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  return { seen, submitted, spawned }
 }
 
 const start = ($: Engine, isInteractive = false) =>
@@ -95,10 +99,11 @@ const dispatchCall = { tool: 'Agent', description: 'Count lines', prompt: 'count
 
 test('a call starts one process with the right arguments and answers at once', async ($, on) => {
   let finish = () => {}
-  const { seen, submitted } = engine(on, { mode: 'acceptEdits', processes: [{ hold: new Promise<void>(resolve => (finish = resolve)) }] })
+  const { seen, submitted, spawned } = engine(on, { mode: 'acceptEdits', processes: [{ hold: new Promise<void>(resolve => (finish = resolve)) }] })
   await start($)
   const answer = await $.tool.call({ ...dispatchCall, model: 'haiku', effort: 'low', subagent_type: 'Explore' })
   expect(answer.result).toMatchObject({ status: 'async_launched', agentId: 'count-lines' })
+  await spawned()
   expect(seen.spawns).toHaveLength(1)
   const [request] = seen.spawns
   // The lab's own folder is wherever the repository is checked out.
@@ -156,6 +161,20 @@ test('a second call with the same description gets its own name', async ($, on) 
   await submitted()
   expect(first.result).toMatchObject({ agentId: 'count-lines' })
   expect(second.result).toMatchObject({ agentId: 'count-lines-2' })
+})
+
+test('two worktree calls of one message with the same description each get a name and a report', async ($, on) => {
+  const { seen, submitted } = engine(on)
+  await start($)
+  const call = { ...dispatchCall, isolation: 'worktree' } as const
+  const [first, second] = await Promise.all([$.tool.call(call), $.tool.call(call)])
+  const texts = [await submitted(), await submitted()]
+  expect([first.result, second.result]).toMatchObject([{ agentId: 'count-lines' }, { agentId: 'count-lines-2' }])
+  expect(texts.map(text => text.slice(0, 32)).sort()).toEqual([
+    'Teammate "count-lines" finished.',
+    'Teammate "count-lines-2" finishe',
+  ])
+  expect(seen.spawns.map(request => request.cwd).sort()).toEqual([`${WORKTREES}/count-lines-2.x1`, `${WORKTREES}/count-lines.x1`])
 })
 
 test('the report is submitted whole when the process ends', async ($, on) => {
@@ -226,14 +245,27 @@ test('a message to an idle teammate resumes its session', async ($, on) => {
 
 test('a message to a working teammate is refused and starts nothing', async ($, on) => {
   let finish = () => {}
-  const { seen, submitted } = engine(on, { processes: [{ hold: new Promise<void>(resolve => (finish = resolve)) }] })
+  const { seen, submitted, spawned } = engine(on, { processes: [{ hold: new Promise<void>(resolve => (finish = resolve)) }] })
   await start($)
   await $.tool.call(dispatchCall)
   const sent = await $.tool.call({ tool: 'SendMessage', to: 'count-lines', message: 'are you done?' })
   expect(sent.deny).toMatch(/still working/)
+  await spawned()
   expect(seen.spawns).toHaveLength(1)
   finish()
   await submitted()
+})
+
+test('two messages of one message to an idle teammate resume its session once', async ($, on) => {
+  const { seen, submitted } = engine(on)
+  await start($)
+  await $.tool.call(dispatchCall)
+  await submitted()
+  const message = { tool: 'SendMessage', to: 'count-lines', message: 'and the tests?' } as const
+  const sent = await Promise.all([$.tool.call(message), $.tool.call(message)])
+  await submitted()
+  expect(sent.filter(answer => answer.deny).map(answer => answer.deny)).toEqual([expect.stringMatching(/still working/)])
+  expect(seen.spawns).toHaveLength(2)
 })
 
 test('a message to any other name passes on', async ($, on) => {
@@ -244,9 +276,10 @@ test('a message to any other name passes on', async ($, on) => {
 })
 
 test('TaskStop ends the process and the teammate says nothing more', async ($, on) => {
-  const { seen } = engine(on, { processes: [{ hold: new Promise<void>(() => {}) }] })
+  const { seen, spawned } = engine(on, { processes: [{ hold: new Promise<void>(() => {}) }] })
   await start($)
   await $.tool.call(dispatchCall)
+  await spawned()
   const stopped = await $.tool.call({ tool: 'TaskStop', task_id: 'count-lines' })
   expect(stopped.result).toMatchObject({ task_id: 'count-lines' })
   expect(seen.killed).toBe(1)
@@ -258,6 +291,16 @@ test('TaskStop ends the process and the teammate says nothing more', async ($, o
   expect(sent.result).toBe('engine')
 })
 
+test('a teammate that is stopped before its process exists starts none', async ($, on) => {
+  const { seen } = engine(on)
+  await start($)
+  await $.tool.call(dispatchCall)
+  await $.tool.call({ tool: 'TaskStop', task_id: 'count-lines' })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(seen.spawns).toEqual([])
+  expect(seen.texts).toEqual([])
+})
+
 test('TaskStop with any other id passes on', async ($, on) => {
   const { seen } = engine(on)
   await start($)
@@ -266,10 +309,11 @@ test('TaskStop with any other id passes on', async ($, on) => {
 })
 
 test('the session end stops every process', async ($, on) => {
-  const { seen } = engine(on, { processes: [{ hold: new Promise<void>(() => {}) }, { hold: new Promise<void>(() => {}) }] })
+  const { seen, spawned } = engine(on, { processes: [{ hold: new Promise<void>(() => {}) }, { hold: new Promise<void>(() => {}) }] })
   await start($)
   await $.tool.call({ ...dispatchCall, description: 'one' })
   await $.tool.call({ ...dispatchCall, description: 'two' })
+  await spawned(2)
   await $.session.end({ reason: 'other', sessionId: 'lead', resume: { id: 'lead' } })
   expect(seen.killed).toBe(2)
 })

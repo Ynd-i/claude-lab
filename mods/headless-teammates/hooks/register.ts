@@ -1,4 +1,4 @@
-import type { EngineInterface, HookStream, ProcessSpawnChunk, ProcessSpawnResult, Register } from 'claude-code'
+import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
 
 // The Claude desktop app runs Claude Code with no terminal, so a lab session
 // there has no tmux teammates, and an ordinary subagent gets the 5-minute
@@ -132,10 +132,27 @@ async function cleanEnv($: EngineInterface, name: string): Promise<string[]> {
   return Object.entries(set).flatMap(([key, value]) => (value === undefined ? [] : [`${key}=${value}`]))
 }
 
+// One run of a teammate's process. A run that is stopped before its process
+// exists starts none.
+type Run = { isStopped: boolean; kill: () => void }
+
 // Runs the teammate's process on `text`: its brief at first, a follow-up after.
-async function launch($: EngineInterface, t: Teammate, text: string): Promise<void> {
+// The teammate is working from here on, before its process exists: the calls
+// of one message run together, and a second message must find it working.
+function launch($: EngineInterface, t: Teammate, text: string): void {
+  const run: Run = { isStopped: false, kill: () => {} }
+  t.work = {
+    stop: () => {
+      run.isStopped = true
+      run.kill()
+    },
+  }
+  void watch($, t, text, run)
+}
+
+async function argvOf($: EngineInterface, t: Teammate): Promise<string[]> {
   const [exe, mode, env] = await Promise.all([leadExecutable($), leadMode($), cleanEnv($, t.name)])
-  const argv = [
+  return [
     '/usr/bin/env',
     '-i',
     ...env,
@@ -152,9 +169,6 @@ async function launch($: EngineInterface, t: Teammate, text: string): Promise<vo
     '--disallowedTools',
     'Workflow',
   ]
-  const stream = $.process.spawn({ argv, input: text, ...(t.worktree ? { cwd: t.worktree } : {}) })
-  t.work = { stop: () => void stream.return({ code: null, signal: 'SIGTERM' }) }
-  void watch($, t, stream)
 }
 
 // The last element of what `claude -p --output-format json` prints is the
@@ -172,13 +186,18 @@ function readRun(out: string, err: string, ended: ProcessSpawnResult | Error) {
   return { sessionId, report, exit, isSuccess, printed: report ?? `${err}\n${out}`.trim().slice(-2000) }
 }
 
-// Waits for the process to end, then makes the teammate idle and submits what
-// it reported. A teammate that was stopped meanwhile has left `team`, and says nothing.
-async function watch($: EngineInterface, t: Teammate, stream: HookStream<ProcessSpawnChunk, ProcessSpawnResult>): Promise<void> {
+// Starts the process and waits for it to end, then makes the teammate idle and
+// submits what it reported. A teammate that was stopped meanwhile has left
+// `team`, and says nothing.
+async function watch($: EngineInterface, t: Teammate, text: string, run: Run): Promise<void> {
   let out = ''
   let err = ''
   let ended: ProcessSpawnResult | Error
   try {
+    const argv = await argvOf($, t)
+    if (run.isStopped) return
+    const stream = $.process.spawn({ argv, input: text, ...(t.worktree ? { cwd: t.worktree } : {}) })
+    run.kill = () => void stream.return({ code: null, signal: 'SIGTERM' })
     for (;;) {
       const piece = await stream.next()
       if (piece.done) {
@@ -192,14 +211,14 @@ async function watch($: EngineInterface, t: Teammate, stream: HookStream<Process
     ended = error instanceof Error ? error : new Error(String(error))
   }
   if (team.get(t.name) !== t) return
-  const run = readRun(out, err, ended)
+  const outcome = readRun(out, err, ended)
   t.work = null
-  t.sessionId = run.sessionId ?? t.sessionId
-  const text = run.isSuccess
-    ? `Teammate "${t.name}" finished. Its report, in full:\n\n${run.report}`
-    : `Teammate "${t.name}" failed (${run.exit}).${run.printed ? ` What it printed:\n\n${run.printed}` : ''}`
+  t.sessionId = outcome.sessionId ?? t.sessionId
+  const told = outcome.isSuccess
+    ? `Teammate "${t.name}" finished. Its report, in full:\n\n${outcome.report}`
+    : `Teammate "${t.name}" failed (${outcome.exit}).${outcome.printed ? ` What it printed:\n\n${outcome.printed}` : ''}`
   // The lead may have ended meanwhile, and then no one is left to tell.
-  await $.prompt.submit({ text }).catch(() => undefined)
+  await $.prompt.submit({ text: told }).catch(() => undefined)
 }
 
 // Ends the process, destroys the worktree and forgets the teammate.
@@ -213,18 +232,20 @@ async function startTeammate($: EngineInterface, call: Call) {
   if (call.agentId) return { deny: NO_NESTING }
   if (call.isolation && call.isolation !== 'worktree') return { deny: NO_ISOLATION }
   const t: Teammate = { name: uniqueName(nameFrom(call)), sessionId: null, worktree: null, flags: flagsFrom(call), work: null }
+  // The name is taken before anything waits, because the calls of one message
+  // run together.
+  team.set(t.name, t)
   let brief = call.prompt
-  try {
-    if (call.isolation === 'worktree') {
+  if (call.isolation === 'worktree') {
+    try {
       t.worktree = await worktreeScript($, ['create', await $.session.cwd(), t.name])
-      brief = `${brief}\n\n${worktreeBrief(t.worktree)}`
+    } catch (error) {
+      team.delete(t.name)
+      return { deny: `Blocked: the teammate could not start: ${error instanceof Error ? error.message : String(error)}` }
     }
-    team.set(t.name, t)
-    await launch($, t, `${brief}\n\n${CLOSING}`)
-  } catch (error) {
-    await end($, t).catch(() => undefined)
-    return { deny: `Blocked: the teammate could not start: ${error instanceof Error ? error.message : String(error)}` }
+    brief = `${brief}\n\n${worktreeBrief(t.worktree)}`
   }
+  launch($, t, `${brief}\n\n${CLOSING}`)
   return { result: { status: 'async_launched', agentId: t.name, description: call.description, prompt: call.prompt, outputFile: '' } }
 }
 
@@ -232,7 +253,7 @@ async function messageTeammate($: EngineInterface, t: Teammate, message: unknown
   if (typeof message !== 'string') return { deny: 'Blocked: a message to a teammate is text. To stop a teammate, use TaskStop with its name.' }
   if (t.work) return { deny: `Teammate "${t.name}" is still working. Its report arrives as a new turn when it finishes: send the follow-up then.` }
   if (!t.sessionId) return { deny: `Teammate "${t.name}" failed before it had a session to resume. Start a new teammate.` }
-  await launch($, t, message)
+  launch($, t, message)
   return { result: { success: true, message: `Message sent to teammate "${t.name}". Its reply arrives as a new turn when it finishes.` } }
 }
 
