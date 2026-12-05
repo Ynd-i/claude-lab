@@ -50,6 +50,29 @@ claude-lab
 
 The launcher passes any other arguments to `claude`. Outside tmux, Claude Code opens the teammates in a separate tmux session named `claude-swarm`. Only `claude-lab ui` gives teammates slots beside the lead.
 
+## Use in the Claude desktop app
+
+The desktop app starts Claude Code without a terminal, so the launcher and the tmux layout do not apply there. A mod gives a session in the app the same cache behaviour. Each `Agent` call starts a headless teammate: a separate `claude -p` process, which counts as a main conversation and keeps its prompt cache for 1 hour.
+
+1. Print the line for the app:
+
+   ```bash
+   claude-lab desktop
+   ```
+
+2. In the desktop app, edit the environment of your local sessions, or make a new one. Add the printed line under **Environment variables**.
+3. Start a new session in that environment.
+
+In such a session:
+
+- **An `Agent` call returns at once.** The call's result gives the teammate's name, which is made from the call's description. The report arrives later as a new turn, whole. A report that arrives while you have stopped the lead comes with your next prompt that is not a slash command.
+- **A teammate ends when it reports.** As in the CLI, Claude starts a new teammate for more work. `TaskStop` with its name stops a teammate before it reports.
+- **A teammate runs like a subagent would.** It uses the call's model, or else the model of its agent definition, or else the lead's model. It starts with the lead's permission mode.
+- **A teammate can work in its own git worktree.** With `isolation: "worktree"`, the teammate's process starts in the worktree. The worktree is destroyed when the teammate ends, before its report arrives, so the branch that the report names has all its work.
+- **No other agent starts.** A workflow, a fork, and an `Agent` call from inside an agent are refused, as in the CLI. A teammate has no `Agent` tool.
+
+A headless teammate uses the login of the `claude` CLI on your machine, so log in there first. The tmux layout, the status line, `/run-block`, and `claude-lab usage` are for the CLI only.
+
 ## See what a session costs
 
 ```bash
@@ -80,8 +103,9 @@ A record has figures, agent names and the project folder's path. It has no promp
 
 | File | What it does |
 | --- | --- |
-| `bin/claude-lab` | Starts `claude` with the lab settings. With `ui`, it first creates the tmux layout. |
+| `bin/claude-lab` | Starts `claude` with the lab settings. With `ui`, it first creates the tmux layout. With `desktop`, it prints the line for the desktop app. |
 | `dispatch.md` | The system prompt addition. It tells Claude when and how to dispatch teammates. |
+| `dispatch-headless.md` | The same rules for a session without panes. |
 | `guard-agent.sh` | A `PreToolUse` hook. It gives an unnamed `Agent` call a name, so the call starts a teammate. It makes the worktree for a call that asks for one. It refuses an `Agent` call from a teammate, and it refuses workflows. |
 | `team-report.sh` | Hooks that keep each teammate's final answer for the `teammate-report` mod. |
 | `mods/teammates-only` | A mod. It refuses every agent that is not a teammate, in the lead and in each teammate. |
@@ -93,6 +117,7 @@ A record has figures, agent names and the project folder's path. It has no promp
 | `statusline.sh` | Prints your own status line and then the lab row. It also notes the subscription's meter for `usage.sh`. |
 | `usage.sh` | The `claude-lab usage` report and the saved record. It reads the transcripts of the lead and its teammates. |
 | `mods/run-block` | The `/run-block` command and its pane. |
+| `mods/headless-teammates` | A mod for a session without a terminal, such as one in the desktop app. It runs each `Agent` call as a headless `claude` process, delivers the report as a new turn, and adds `dispatch-headless.md` to the system prompt. In a session with a terminal it does nothing. |
 
 [Design decisions](docs/decisions.md) gives the reason for each part and the measurement behind it.
 
@@ -105,6 +130,8 @@ claude plugin validate mods/teammate-report
 claude plugin test mods/teammate-report
 claude plugin validate mods/teammates-only
 claude plugin test mods/teammates-only
+claude plugin validate mods/headless-teammates
+claude plugin test mods/headless-teammates
 bash tests/team-report.test.sh
 bash tests/team-panes.test.sh
 bash tests/team-worktree.test.sh
@@ -125,6 +152,11 @@ bash tests/usage.test.sh
 - A usage record is saved when the lead ends. A session that is killed from outside leaves none: run `claude-lab usage --save <session id>` within a day, while the meter figures are still in `/tmp`.
 - The estimate in a usage record uses the API's prices. The subscription's meter may weigh the tokens differently.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
+- A headless teammate cannot ask for permission. When the lead is in the default permission mode, a teammate's call that needs approval is refused. Use the accept-edits mode, auto mode, or the mode that skips permission prompts.
+- Nobody can watch a headless teammate work, and no message reaches it.
+- A working headless teammate is lost when the lead's process ends, for example when the desktop app restarts. Its worktree is destroyed at the next session start in the same folder, and its branch stays. A session that the app starts in a worktree of its own keeps its teammates' worktrees inside that worktree.
+- Headless teammates suit a session that stays open. A `claude -p` run ends after its turn, before a report can arrive, so do not load the mod for one.
+- The desktop app's mode was tested with the `claude` 2.1.334 that the app bundles, started by hand with stream-json input and output. The steps in the app's own environment editor were not tested.
 
 ## License
 

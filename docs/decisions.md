@@ -87,6 +87,43 @@ In a window of 200 columns and 50 rows, 12 of 12 calls in one message started a 
 
 The hook compares the tmux server pid in `$TMUX` with the pid of the running server. Without that check, the exit hook of an old lead closed a new layout that reused the socket after a `kill-server`.
 
+## Without a terminal, an agent runs as a headless process
+
+The Claude desktop app starts its own `claude` with stream-json input and output, so the launcher never runs there. A session without a terminal has no pane teammates. In Claude Code 2.1.334 the function that picks a teammate's mode returns in-process for every non-interactive session, before it reads `teammateMode`. In a run in the app's mode, a named `Agent` call started an ordinary agent, and the `teammates-only` mod refused it.
+
+The cache split is the same as in the CLI. In one session in the desktop app, the lead wrote 159,198 tokens to the 1-hour cache and none to the 5-minute cache. Its subagent wrote 143,119 tokens to the 5-minute cache and none to the 1-hour cache.
+
+A headless `claude -p` process is a main conversation. In 18 runs, a headless teammate wrote 13,000 to 30,000 tokens to the 1-hour cache and none to the 5-minute cache. The 15 leads of those runs wrote none to the 5-minute cache either. So the `headless-teammates` mod runs each `Agent` call of the main conversation as one such process.
+
+The mod answers the `Agent` call in a `tool.call` hook. The answer must have a shape of the Agent tool's own result: a plain text answer failed with "does not match its output shape". The mod returns the shape of an agent that was launched in the background, so the call returns at once, as in the CLI. When the process ends, the mod submits the report as a prompt, which starts a new turn in an idle lead. A report of 700 lines and 6,191 characters arrived whole.
+
+The mod owns the whole life of a teammate: its name, its process, and its worktree. An earlier sketch had a bash script start the process. A stop would then need the mod and the script to agree about one teammate.
+
+A headless teammate ends when it reports, as a pane teammate does. The first version kept a finished teammate, and `SendMessage` resumed its session with `claude -p --resume`. That worked: in one run the resumed session kept its id and answered. It was removed for the first reason in "A teammate ends when its report arrives": skills start a fresh agent for each round, and a kept teammate held its worktree until the session ended. The worktree is now destroyed before the report is submitted, so the branch in the report has all the teammate's work. In one run, the lead found no worktree left when it read the report. The call's result says that the agent cannot be continued. A name is given once in a session, because the report of an ended teammate can still be on its way when the next call comes.
+
+A teammate is working from the moment its call is accepted, before its process exists. The calls of one message run together. Before this rule, two worktree calls with the same description took the same name, and the first report was lost.
+
+The process starts in a clean environment, with the lead's `HOME`, `PATH` and a few more variables. Every measurement above comes from that environment, in which the process uses the login of the `claude` CLI. The environment that the desktop app gives the lead was not tried.
+
+A headless session takes its model from `--model`, then from its agent definition, then from `ANTHROPIC_MODEL`, then from the settings. In three runs, `--model sonnet` won over an agent definition with `model: haiku`, and that definition won over `ANTHROPIC_MODEL`. The mod passes the call's model as `--model` and the lead's model as `ANTHROPIC_MODEL`. A teammate then gets the lead's model in the same cases as a subagent. In a run with a lead on Haiku and settings that name Opus, both teammates ran on Haiku.
+
+The teammate's binary is the lead's own, which the mod reads with `ps` from the lead's process id. `CLAUDE_CODE_EXECPATH` was not set in the session. The lead's permission mode comes from the engine's `mode` state at each start. With a lead in the accept-edits mode, the teammate's transcript had the same mode.
+
+`TaskStop` ends the process. In one run, the teammate's process was gone within 2 seconds of the `TaskStop` call, 88 seconds before its own command would have ended. The end of the session does the same for a teammate that still works.
+
+The mod loads through `CLAUDE_CODE_PLUGIN_DIRS`, which the desktop app's environment editor can set. The mod acts only in a session that is not interactive, so it has no effect in an interactive CLI session. The dispatch rules join the system prompt as a section of their own, because the app cannot pass `--append-system-prompt`.
+
+A command that the lead runs in its shell inherits `CLAUDE_CODE_PLUGIN_DIRS`. A `claude -p` run started there would load the mod, start teammates, and end before any report. So the lead sets `CLAUDE_LAB_LEAD` to its own process id, and the mod stays out of a session that finds another lead's id there. A teammate starts with the same variable.
+
+An independent review of the first version found these gaps, and each has a test now:
+
+- The engine drops a prompt while a Stop stands, and the call still resolves. A report that finished then was lost. The mod keeps a dropped report and adds it to the next prompt that enters. A slash command does not take it, because the model may never read that prompt. The end of the conversation discards it.
+- A stop destroyed the worktree while the process could still write to it. The stop now waits until the process is gone. When the worktree cannot be destroyed, the stop still succeeds and says where the worktree stays.
+- With agent teams on in the user's settings, a named `Agent` call in a teammate starts an in-process teammate, which the `teammates-only` mod lets through. A teammate therefore starts without the `Agent` tool.
+- An `Agent` call that asks for a fork was started as a teammate with an empty conversation. It is refused, as a command's fork is.
+- A session that ended while a worktree was made left a process and a worktree that nobody would stop.
+- The worktree script ran under the 30-second default of a mod's command. It now gets 10 minutes, the longest that the engine allows.
+
 ## A guard blocks `tmux kill-*` on the layout's own server
 
 A teammate ran a bare `tmux kill-server` during a test and closed the whole layout. `guard-tmux.sh` blocks a `tmux kill-*` command that has no `-L` or `-S`.
