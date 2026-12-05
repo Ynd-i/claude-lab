@@ -68,6 +68,7 @@ In such a session:
 
 - **An `Agent` call returns at once.** The call's result gives the teammate's name, which is made from the call's description. The report arrives later as a new turn, whole. A report that arrives while you have stopped the lead comes with your next prompt that is not a slash command.
 - **A teammate ends when it reports.** As in the CLI, Claude starts a new teammate for more work. `TaskStop` with its name stops a teammate before it reports.
+- **A message reaches a working teammate.** `SendMessage` with its name corrects a teammate or gives it a new fact. The teammate reads the message after the tool call that it is running, or after its turn when it is only writing. After the report, a message no longer reaches it.
 - **A teammate runs like a subagent would.** It uses the call's model, or else the model of its agent definition, or else the lead's model. It starts with the lead's permission mode.
 - **A teammate can work in its own git worktree.** With `isolation: "worktree"`, the teammate's process starts in the worktree. The worktree is destroyed when the teammate ends, before its report arrives, so the branch that the report names has all its work.
 - **No other agent starts.** A workflow, a fork, and an `Agent` call from inside an agent are refused, as in the CLI. A teammate has no `Agent` tool.
@@ -118,11 +119,12 @@ A record has figures, agent names and the project folder's path. It has no promp
 | `team-panes.sh` | Hooks that give each working teammate a slot beside the lead, hide a finished teammate's pane, and close the layout when the lead exits. |
 | `team-overview.sh` | The pane in the last slot when more teammates work than the window has slots. It lists the teammates without a pane. |
 | `team-worktree.sh` | Makes a teammate's worktree. As a `SessionEnd` hook, it destroys the worktree of a teammate that ends and every worktree of a lead that ends. |
+| `team-feed.sh` | Gives a headless teammate its stdin: a file that the `headless-teammates` mod appends each message to. It ends the teammate's input when the lead is gone. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
 | `statusline.sh` | Prints your own status line and then the lab row. It also notes the subscription's meter for `usage.sh`. |
 | `usage.sh` | The `claude-lab usage` report and the saved record. It reads the transcripts of the lead and its teammates. It keeps a note of each headless teammate, because the transcript of one does not name its lead. |
 | `mods/run-block` | The `/run-block` command and its pane. |
-| `mods/headless-teammates` | A mod for a session without a terminal, such as one in the desktop app. It runs each `Agent` call as a headless `claude` process, delivers the report as a new turn, and adds `dispatch-headless.md` to the system prompt. It tells `usage.sh` the session id of each teammate, and it saves the usage record when the session ends. In a session with a terminal it does nothing. |
+| `mods/headless-teammates` | A mod for a session without a terminal, such as one in the desktop app. It runs each `Agent` call as a headless `claude` process, carries a `SendMessage` to a working teammate, delivers the report as a new turn, and adds `dispatch-headless.md` to the system prompt. It tells `usage.sh` the session id of each teammate, and it saves the usage record when the session ends. In a session with a terminal it does nothing. |
 
 [Design decisions](docs/decisions.md) gives the reason for each part and the measurement behind it.
 
@@ -143,6 +145,7 @@ bash tests/team-report.test.sh
 bash tests/team-ask.test.sh
 bash tests/team-panes.test.sh
 bash tests/team-worktree.test.sh
+bash tests/team-feed.test.sh
 bash tests/usage.test.sh
 ```
 
@@ -165,8 +168,8 @@ bash tests/usage.test.sh
 - The estimate in a usage record uses the API's prices. The subscription's meter may weigh the tokens differently.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
 - A headless teammate cannot ask for permission. When the lead is in the default permission mode, a teammate's call that needs approval is refused. Use the accept-edits mode, auto mode, or the mode that skips permission prompts.
-- Nobody can watch a headless teammate work, and no message reaches it.
-- A working headless teammate is lost when the lead's process ends, for example when the desktop app restarts. Its worktree is destroyed at the next session start in the same folder, and its branch stays. A session that the app starts in a worktree of its own keeps its teammates' worktrees inside that worktree.
+- Nobody can watch a headless teammate work. A message does not interrupt it: the teammate reads the message only after the tool call that it is running.
+- A working headless teammate is lost when the lead's process ends, for example when the desktop app restarts. Its process ends after the turn that it is in. Its worktree is destroyed at the next session start in the same folder, and its branch stays. A session that the app starts in a worktree of its own keeps its teammates' worktrees inside that worktree.
 - Headless teammates suit a session that stays open. A `claude -p` run ends after its turn, before a report can arrive, so do not load the mod for one.
 - The desktop app's mode was tested with the `claude` 2.1.334 that the app bundles, started by hand with stream-json input and output. The steps in the app's own environment editor were not tested.
 
