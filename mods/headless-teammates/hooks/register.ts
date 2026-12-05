@@ -8,7 +8,7 @@ import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
 // at once, submits the report whole as a new turn when the teammate reports, and
 // stops the process with TaskStop.
 // SendMessage reaches a working teammate through its stdin. The process reads a
-// file that the mod appends to: a shell feeds `tail -f` of that file into it, so
+// file that the mod appends to: team-feed.sh feeds `tail -f` of that file into it, so
 // the mod needs no pipe to a process it has started. The process prints one JSON
 // line per event, and the mod follows them to know when a message has entered
 // the conversation and when a turn has ended.
@@ -82,11 +82,8 @@ const NO_ISOLATION = 'Blocked: a teammate runs on this machine, so only isolatio
 const CLOSING =
   'End with your result as your final answer. It is delivered to the caller automatically, so do not also send it as a message.'
 
-// Each of these runs in one shell that gets the inbox as its first argument.
-// Absolute paths, because a shim named `tail` can stand first on the user's PATH
-// and `pkill -x tail` would miss it. FEED gives the process the inbox as stdin,
-// and ends the `tail` when the process ends by itself.
-const FEED = '/usr/bin/tail -n +1 -f "$0" | { "$@"; code=$?; /usr/bin/pkill -P $$ -x tail; exit "$code"; }'
+// The inbox is made and written by one shell each. team-feed.sh gives it to the
+// process as stdin. Full paths, because a shim can stand first on the user's PATH.
 const MAKE_INBOX = 'f=$(/usr/bin/mktemp "${TMPDIR:-/tmp}/claude-lab-inbox.XXXXXX") && /bin/cat > "$f" && printf %s "$f"'
 // A teammate that has ended has no inbox, and a late write must not make a new one.
 const APPEND = '[ -f "$0" ] && /bin/cat >> "$0"'
@@ -328,9 +325,12 @@ async function run($: EngineInterface, t: Teammate, call: Call, brief: string): 
     await usageScript($, ['--teammate', await $.session.id(), sessionId, t.name])
     const argv = await argvOf($, call, sessionId)
     const cwd = t.worktree ?? (await $.session.cwd())
+    const feed = ['/bin/bash', `${labOf($.plugin.root)}/team-feed.sh`]
+    // team-feed.sh ends the process when this lead is gone.
+    const lead = await leadPid($)
     t.inbox = await makeInbox($, brief)
     if (t.ended) return removeInbox($, t)
-    const stream = $.process.spawn({ argv: ['/bin/sh', '-c', FEED, t.inbox, ...argv], cwd })
+    const stream = $.process.spawn({ argv: [...feed, t.inbox, lead, ...argv], cwd })
     t.kill = () => stream.return({ code: null, signal: 'SIGTERM' })
     for (;;) {
       const piece = await stream.next()

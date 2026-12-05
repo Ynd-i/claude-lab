@@ -4,7 +4,6 @@ import { type Engine, expect, type Plugin, test } from 'claude-code/testing'
 const REPORT = `${'row 0001 of a long report\n'.repeat(200)}END-OF-REPORT`
 const WORKTREES = '/repo/.claude/lab-worktrees/4242'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const FEED = '/usr/bin/tail -n +1 -f "$0" | { "$@"; code=$?; /usr/bin/pkill -P $$ -x tail; exit "$code"; }'
 // What `claude -p --output-format stream-json` prints, one line each: the
 // replay of a message that entered, and the result of a turn that ended.
 const replay = (text = 'the message') => `${JSON.stringify({ type: 'user', isReplay: true, message: { role: 'user', content: text } })}\n`
@@ -208,9 +207,10 @@ test('a call starts one process with the right arguments and answers at once', a
   await spawned()
   expect(seen.spawns).toHaveLength(1)
   const [request] = seen.spawns
-  // A shell feeds the inbox to the process, which is the shell's other arguments.
+  // team-feed.sh feeds the inbox to the process, which is its other arguments,
+  // and watches the lead by its pid.
   const [inbox] = Object.keys(seen.inboxes)
-  expect(request?.argv.slice(0, 4)).toEqual(['/bin/sh', '-c', FEED, inbox])
+  expect(request?.argv.slice(0, 4)).toEqual(['/bin/bash', expect.stringMatching(/\/team-feed\.sh$/), inbox, '4242'])
   // The lab's own folder is wherever the repository is checked out.
   expect(request?.argv.slice(4).map(word => word.replace(/^.*(?=\/mods\/teammates-only$)/, '').replace(UUID, '<session id>'))).toEqual([
     '/usr/bin/env',
