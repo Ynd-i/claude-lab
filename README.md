@@ -12,6 +12,7 @@ This project is unofficial and is not affiliated with Anthropic. It is a beta. I
 - **Teammates work in tmux panes.** `claude-lab ui` opens a tmux layout with the lead session on the left. The number of teammates has no cap. The lead's window has up to 9 slots for working teammates, and fewer when it is short. With more working teammates than slots, the last slot lists the others, which work in background windows.
 - **A teammate can work in its own git worktree.** An `Agent` call with `isolation: "worktree"` gets a worktree on its own branch. The worktree is destroyed when the teammate ends or the lead exits. Work that the teammate left uncommitted is first committed on its branch.
 - **Claude splits work by default.** An addition to the system prompt tells Claude to give each independent piece of a request to its own teammate. A skill's own rules on agents win over that default.
+- **The lead learns when a teammate waits for approval.** When a teammate's call needs your approval, Claude Code shows the dialog in the lead's pane or in the teammate's own pane, and tells the lead's model nothing. In a lab session, the lead gets a message with the teammate's name, the call, and the reason, and the message says which pane holds the dialog. The lead tells you in one line, and stops the teammate if the call should not run. Only you can answer the dialog.
 - **`/run-block` runs a suggested command.** The command lists the shell code blocks of the latest reply in a pane. You pick a block with a number key and confirm before the block runs.
 - **The status line gets a second row.** The row shows the session name, the cache lifetime, the pull request state, and the weekly usage.
 
@@ -101,7 +102,7 @@ A record has figures, agent names and the project folder's path. It has no promp
 
 ## How it works
 
-`bin/claude-lab` builds a settings object and passes it to `claude` with `--settings`. The launcher also passes two `--plugin-dir` folders and `--append-system-prompt`. The launcher writes nothing to `~/.claude`.
+`bin/claude-lab` builds a settings object and passes it to `claude` with `--settings`. The launcher also passes four `--plugin-dir` folders and `--append-system-prompt`. The launcher writes nothing to `~/.claude`.
 
 | File | What it does |
 | --- | --- |
@@ -110,8 +111,10 @@ A record has figures, agent names and the project folder's path. It has no promp
 | `dispatch-headless.md` | The same rules for a session without panes. |
 | `guard-agent.sh` | A `PreToolUse` hook. It gives an unnamed `Agent` call a name, so the call starts a teammate. It makes the worktree for a call that asks for one. It refuses an `Agent` call from a teammate, and it refuses workflows. |
 | `team-report.sh` | Hooks that keep each teammate's final answer for the `teammate-report` mod. |
+| `team-ask.sh` | Keeps the call that a teammate waits on, and prints it for the lead, for the `teammate-ask` mod. |
 | `mods/teammates-only` | A mod. It refuses every agent that is not a teammate, in the lead and in each teammate. |
 | `mods/teammate-report` | A mod. It replaces an idle notification that cut a teammate's report with the full report, and then stops the teammate. |
+| `mods/teammate-ask` | A mod. When the dialog is in the lead's pane, the teammate keeps the call and the lead turns the notification that the teammate waits into a message. When the dialog is in the teammate's pane, the teammate sends the message to the lead itself. The message names the teammate, the call, and the reason. |
 | `team-panes.sh` | Hooks that give each working teammate a slot beside the lead, hide a finished teammate's pane, and close the layout when the lead exits. |
 | `team-overview.sh` | The pane in the last slot when more teammates work than the window has slots. It lists the teammates without a pane. |
 | `team-worktree.sh` | Makes a teammate's worktree. As a `SessionEnd` hook, it destroys the worktree of a teammate that ends and every worktree of a lead that ends. |
@@ -130,11 +133,14 @@ claude plugin validate mods/run-block
 claude plugin test mods/run-block
 claude plugin validate mods/teammate-report
 claude plugin test mods/teammate-report
+claude plugin validate mods/teammate-ask
+claude plugin test mods/teammate-ask
 claude plugin validate mods/teammates-only
 claude plugin test mods/teammates-only
 claude plugin validate mods/headless-teammates
 claude plugin test mods/headless-teammates
 bash tests/team-report.test.sh
+bash tests/team-ask.test.sh
 bash tests/team-panes.test.sh
 bash tests/team-worktree.test.sh
 bash tests/usage.test.sh
@@ -143,6 +149,9 @@ bash tests/usage.test.sh
 ## Limits
 
 - The hooks depend on details that Claude Code does not document as stable. Two examples are the `agent_type` field in a teammate's hook input and the text of an idle notification. A Claude Code update can break the hooks.
+- The lead cannot approve a teammate's call, because Claude Code keeps that answer for the person. The lead only learns that the call waits, whether the dialog is in its own pane or in the teammate's.
+- The message about a waiting call depends on two things that Claude Code does not document: the text of the `worker_permission_prompt` notification, for a dialog in the lead's pane, and the `PermissionRequest` event that a teammate gets for a dialog in its own pane.
+- The place of a waiting dialog follows the permission mode. It was measured in the default mode and the accept-edits mode, where the dialog is in the lead's pane, and in the mode that skips permission prompts, where it is in the teammate's pane. Auto mode was not measured.
 - A teammate starts with the lead's permission mode. If the lead skips permission prompts, every teammate skips them too.
 - A lab session turns off agent view, so `claude agents`, `--bg`, and `/background` do not work in it. With agent view on, the left arrow on an empty prompt moves the session out of its tmux pane.
 - Each report starts a new turn in the lead. With three teammates, the lead takes three short turns before its full reply.
