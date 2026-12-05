@@ -365,7 +365,7 @@ test('a teammate whose conversation ended while its worktree was destroyed tells
   expect(seen.contexts).toEqual([[]])
 })
 
-test('a teammate ends when it reports: a message to it passes on, and its name is free again', async ($, on) => {
+test('a teammate ends when it reports: a message to it passes on, and no later teammate gets its name', async ($, on) => {
   const { seen, submitted } = engine(on)
   await start($)
   const first = await $.tool.call(dispatchCall)
@@ -376,7 +376,7 @@ test('a teammate ends when it reports: a message to it passes on, and its name i
   expect(seen.spawns).toHaveLength(1)
   const second = await $.tool.call(dispatchCall)
   await submitted()
-  expect([first.result, second.result]).toMatchObject([{ agentId: 'count-lines' }, { agentId: 'count-lines' }])
+  expect([first.result, second.result]).toMatchObject([{ agentId: 'count-lines' }, { agentId: 'count-lines-2' }])
 })
 
 test('a message to a working teammate is refused and starts nothing', async ($, on) => {

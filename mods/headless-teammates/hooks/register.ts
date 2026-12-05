@@ -18,7 +18,7 @@ import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
 // One working teammate of this lead. A teammate that has reported or was
 // stopped has left `team`.
 type Teammate = {
-  name: string // unique among the working teammates, and the agentId the model uses
+  name: string // unique in the session, and the agentId the model uses
   worktree: string | null // its git worktree, when the call asked for one
   isStopped: boolean // a teammate that is stopped before its process exists starts none
   kill: () => Promise<unknown> // ends its process, once that exists
@@ -35,6 +35,11 @@ type Call = {
 }
 
 const team = new Map<string, Teammate>()
+
+// Every name given out in this session. A name is not given twice: the report
+// of a teammate that has left `team` can still be on its way, and a TaskStop
+// that means it must not reach a later teammate.
+const named = new Set<string>()
 
 // Reports that the lead did not take: it drops a prompt while a Stop stands.
 // They ride along with the next prompt that enters, but not with a slash
@@ -70,7 +75,8 @@ function nameFrom(call: Call): string {
 
 function uniqueName(base: string): string {
   let name = base
-  for (let n = 2; team.has(name); n += 1) name = `${base}-${n}`
+  for (let n = 2; named.has(name); n += 1) name = `${base}-${n}`
+  named.add(name)
   return name
 }
 
