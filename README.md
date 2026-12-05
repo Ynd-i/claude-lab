@@ -64,11 +64,11 @@ The desktop app starts Claude Code without a terminal, so the launcher and the t
 
 In such a session:
 
-- **An `Agent` call returns at once.** The call's result gives the teammate's name, which is made from the call's description. The report arrives later as a new turn, whole.
+- **An `Agent` call returns at once.** The call's result gives the teammate's name, which is made from the call's description. The report arrives later as a new turn, whole. A report that arrives while you have stopped the lead comes with your next prompt.
 - **A finished teammate stays available.** `SendMessage` to its name resumes its session, and the answer arrives the same way. `TaskStop` with its name stops it.
 - **A teammate runs like a subagent would.** It uses the call's model, or else the model of its agent definition, or else the lead's model. It starts with the lead's permission mode.
 - **A teammate can work in its own git worktree.** With `isolation: "worktree"`, the teammate's process starts in the worktree. The worktree is destroyed when the teammate is stopped or the session ends.
-- **No other agent starts.** A workflow, a fork, and an `Agent` call from inside an agent are refused, as in the CLI.
+- **No other agent starts.** A workflow, a fork, and an `Agent` call from inside an agent are refused, as in the CLI. A teammate has no `Agent` tool.
 
 A headless teammate uses the login of the `claude` CLI on your machine, so log in there first. The tmux layout, the status line, `/run-block`, and `claude-lab usage` are for the CLI only.
 
@@ -152,7 +152,8 @@ bash tests/usage.test.sh
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
 - A headless teammate cannot ask for permission. When the lead is in the default permission mode, a teammate's call that needs approval is refused. Use the accept-edits mode, auto mode, or the mode that skips permission prompts.
 - A message to a headless teammate that is still working is refused. Nobody can watch a headless teammate work.
-- Headless teammates are forgotten when the lead's process ends, for example when the desktop app restarts. Their worktrees are destroyed at the next session start in the same repository, and their branches stay.
+- Headless teammates are forgotten when the lead's process ends, for example when the desktop app restarts. Their worktrees are destroyed at the next session start in the same folder, and their branches stay. A session that the app starts in a worktree of its own keeps its teammates' worktrees inside that worktree.
+- Headless teammates suit a session that stays open. A `claude -p` run ends after its turn, before a report can arrive, so do not load the mod for one.
 - The desktop app's mode was tested with the `claude` 2.1.334 that the app bundles, started by hand with stream-json input and output. The steps in the app's own environment editor were not tested.
 
 ## License
