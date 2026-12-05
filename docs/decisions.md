@@ -144,7 +144,7 @@ Claude Code ships a command named `run`. `claude plugin validate` refuses a mod 
 
 ## The usage report reads the transcripts
 
-Claude Code writes the usage of each request to the session's transcript, with the cache writes split into the 5-minute and the 1-hour cache. `usage.sh` adds those figures for the lead, for each teammate, and for each side agent in a session's `subagents` folder. A teammate's transcript names its team, and the team is named after the first 8 characters of the lead's session id.
+Claude Code writes the usage of each request to the session's transcript, with the cache writes split into the 5-minute and the 1-hour cache. `usage.sh` adds those figures for the lead, for each teammate, and for each side agent in a session's `subagents` folder. A teammate's transcript names its team, and the team is named after the first 8 characters of the lead's session id. The transcript of a headless teammate names no team: "A note links a headless teammate to its lead" gives the link for one.
 
 The usage of a request is on every row of its message. One lead had 37 such rows for 14 requests, so the report counts each message once.
 
@@ -161,6 +161,22 @@ The record is one Markdown file, written for a reader with no other context. It 
 The estimate against a 5-minute cache counts the requests that came back after 5 to 60 idle minutes and still read the cache. With a 5-minute cache those tokens would be written again at 1.25 units and not read at 0.1. Against that, each 1-hour write costs 2 units and not 1.25. A session of short tasks has a negative net: one test with 14 teammates and no long wait paid 268k units more. A real task with long script runs is what the record is meant to measure.
 
 The record leaves out prompt text and reply text, so a file can be shared without the work it describes. The hook saves the record 3 seconds after the lead ends, when the teammates have stopped. Saving twice replaces the file.
+
+## A note links a headless teammate to its lead
+
+The transcript of a headless teammate names no team and no lead. Its process is a main conversation of its own, and Claude Code files the transcript under the folder that the process ran in. A teammate with a worktree therefore has its transcript in another project folder than the lead. Before this link, the report of a lead that had run two headless teammates said "the lead, 0 teammates".
+
+The mod chooses the session id of each teammate and starts the process with `--session-id`. In one run, a process that was started with that flag wrote its transcript under the id, and its JSON result named the same id. Before the process starts, the mod gives `usage.sh --teammate` the lead's session id, the teammate's session id, and the teammate's name. `usage.sh` writes one note per teammate, `/tmp/claude-lab-<uid>/<lead session id>/<teammate session id>.headless`, with the name in it. For the report, `usage.sh` reads the notes of the lead and looks for each transcript by its session id in every project folder.
+
+The JSON that a process prints when it ends also has the session id, and the mod could read the id there without a flag. That was not done, because a teammate that is stopped prints nothing. Its requests would be missing from the report, and `--watch` would not show a teammate that still works.
+
+`usage.sh` writes the note and reads it, so the place and the form of the note are in one file. The mod knows only the command. Each teammate has a note of its own, because the calls of one message start together and would otherwise write one file at the same time.
+
+The report groups requests by the agent's name. A lead that is resumed runs in a new process, and that process can give a name again. The report therefore numbers a name that occurs again, as in `count-lines.2`. The mod's own names hold no dot.
+
+A note is in `/tmp` with the lab's other notes, and it lasts about as long: a lab session in the CLI deletes every note that is older than a day when it starts a teammate. The saved record is what lasts, so a session in the desktop app saves one too. The launcher's `SessionEnd` hook is not loaded there, because the app does not run the launcher. The mod runs the same command, `usage.sh --hook`, in its `session.end` hook, with the transcript of the conversation that ends. A place that lasts, such as the folder of the records, was not chosen for the note, because it needs a rule for when a note is deleted.
+
+These measurements come from Claude Code 2.1.337. In one run in the app's mode with a Haiku lead, the report listed both teammates, and one of them had worked in a worktree. The two teammates wrote 21,969 and 22,485 tokens to the 1-hour cache and none to the 5-minute cache. That lead still ran 20 seconds after its input closed, so it was ended with SIGTERM. Its `session.end` hook ran, and the record was saved 3 seconds after the lead's exit, with the requests of both teammates.
 
 ## Token cost of a teammate
 

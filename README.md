@@ -71,7 +71,7 @@ In such a session:
 - **A teammate can work in its own git worktree.** With `isolation: "worktree"`, the teammate's process starts in the worktree. The worktree is destroyed when the teammate ends, before its report arrives, so the branch that the report names has all its work.
 - **No other agent starts.** A workflow, a fork, and an `Agent` call from inside an agent are refused, as in the CLI. A teammate has no `Agent` tool.
 
-A headless teammate uses the login of the `claude` CLI on your machine, so log in there first. The tmux layout, the status line, `/run-block`, and `claude-lab usage` are for the CLI only.
+A headless teammate uses the login of the `claude` CLI on your machine, so log in there first. The tmux layout, the status line, and `/run-block` are for the CLI only. `claude-lab usage` reports a session of the app when you name the session: see the next section.
 
 ## See what a session costs
 
@@ -83,9 +83,11 @@ The command reports the newest lab session of the current folder. It prints one 
 
 `claude-lab usage --watch` prints the report again every 5 seconds while a session runs. `claude-lab usage <session id>` reports another session.
 
+A session in the desktop app has no status line, so the command cannot find the session by itself, and the report has no meter line. Change to the folder that the session runs in, and run `claude-lab usage <session id>`. The report has one row for each headless teammate, under the name that its `Agent` call returned. A teammate that worked in a worktree has a row too.
+
 ### Keep a record for later
 
-When a lab session ends, the launcher saves a record of it in `~/.local/share/claude-lab/usage/`. The file name has the start time, the project folder and the session id, such as `20261203-1211-my-app-e1593dfc.md`. `claude-lab usage --save` writes the record of a session that still runs and prints its path.
+When a lab session ends, the launcher saves a record of it in `~/.local/share/claude-lab/usage/`. In the desktop app, the `headless-teammates` mod saves the record. The file name has the start time, the project folder and the session id, such as `20261203-1211-my-app-e1593dfc.md`. `claude-lab usage --save` writes the record of a session that still runs and prints its path.
 
 A record stands on its own. You can give the file to an agent that knows nothing about claude-lab and ask whether the lab suits your work. It contains:
 
@@ -115,9 +117,9 @@ A record has figures, agent names and the project folder's path. It has no promp
 | `team-worktree.sh` | Makes a teammate's worktree. As a `SessionEnd` hook, it destroys the worktree of a teammate that ends and every worktree of a lead that ends. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
 | `statusline.sh` | Prints your own status line and then the lab row. It also notes the subscription's meter for `usage.sh`. |
-| `usage.sh` | The `claude-lab usage` report and the saved record. It reads the transcripts of the lead and its teammates. |
+| `usage.sh` | The `claude-lab usage` report and the saved record. It reads the transcripts of the lead and its teammates. It keeps a note of each headless teammate, because the transcript of one does not name its lead. |
 | `mods/run-block` | The `/run-block` command and its pane. |
-| `mods/headless-teammates` | A mod for a session without a terminal, such as one in the desktop app. It runs each `Agent` call as a headless `claude` process, delivers the report as a new turn, and adds `dispatch-headless.md` to the system prompt. In a session with a terminal it does nothing. |
+| `mods/headless-teammates` | A mod for a session without a terminal, such as one in the desktop app. It runs each `Agent` call as a headless `claude` process, delivers the report as a new turn, and adds `dispatch-headless.md` to the system prompt. It tells `usage.sh` the session id of each teammate, and it saves the usage record when the session ends. In a session with a terminal it does nothing. |
 
 [Design decisions](docs/decisions.md) gives the reason for each part and the measurement behind it.
 
@@ -150,6 +152,7 @@ bash tests/usage.test.sh
 - A teammate's branch stays after its worktree is destroyed, unless the lead's checkout already has all its commits. Delete the `lab/` branches that you no longer need.
 - A skill that runs in a forked subagent still uses the 5-minute cache. So do Claude Code's own helper requests, such as compaction.
 - A usage record is saved when the lead ends. A session that is killed from outside leaves none: run `claude-lab usage --save <session id>` within a day, while the meter figures are still in `/tmp`.
+- The usage report finds a headless teammate through a note in `/tmp`, and a note lasts about a day. A report or a record that is made later lists the lead without those teammates. A session of the desktop app that stays open for days therefore saves a record without its first teammates.
 - The estimate in a usage record uses the API's prices. The subscription's meter may weigh the tokens differently.
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
 - A headless teammate cannot ask for permission. When the lead is in the default permission mode, a teammate's call that needs approval is refused. Use the accept-edits mode, auto mode, or the mode that skips permission prompts.
