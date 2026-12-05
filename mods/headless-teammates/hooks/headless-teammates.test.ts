@@ -11,7 +11,8 @@ type Process = { stdout?: string; stderr?: string; code?: number; hold?: Promise
 // `above` is the pid of a headless lead above this session, as its environment
 // names it; this session's own pid is 4242. `drops` is how many prompts the
 // engine drops first, as it does while a Stop stands. `making` holds the
-// worktree script's `create` until the test lets go.
+// worktree script's `create` until the test lets go, and `destroying` its
+// `destroy`.
 type Options = {
   above?: string
   mode?: string
@@ -20,6 +21,7 @@ type Options = {
   destroyFails?: boolean
   drops?: number
   making?: Promise<void>
+  destroying?: Promise<void>
 }
 
 // Stands in for the engine beneath the mod, and records what the mod asked of it.
@@ -59,9 +61,10 @@ const engine = (on: On, options: Options = {}) => {
   on('fs.read', () => ({ value: 'DISPATCH' }))
   on('process.run', async (_, e) => {
     const [, ...script] = e.argv
-    if (script[1] === 'create') await options.making
     if (e.argv[0] === '/bin/ps') return { value: { exitCode: 0, stdout: '/opt/claude\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     seen.scripts.push(script.map((word, i) => (i === 0 ? word.replace(/^.*\//, '') : word)))
+    if (script[1] === 'create') await options.making
+    if (script[1] === 'destroy') await options.destroying
     const isCreate = script[1] === 'create'
     const fails = (isCreate && options.worktreeFails) || (script[1] === 'destroy' && options.destroyFails)
     return {
@@ -128,7 +131,7 @@ test('a call starts one process with the right arguments and answers at once', a
   const { seen, submitted, spawned } = engine(on, { mode: 'acceptEdits', processes: [{ hold: new Promise<void>(resolve => (finish = resolve)) }] })
   await start($)
   const answer = await $.tool.call({ ...dispatchCall, model: 'haiku', effort: 'low', subagent_type: 'Explore' })
-  expect(answer.result).toMatchObject({ status: 'async_launched', agentId: 'count-lines' })
+  expect(answer.result).toMatchObject({ status: 'async_launched', agentId: 'count-lines', canContinueAgent: false })
   await spawned()
   expect(seen.spawns).toHaveLength(1)
   const [request] = seen.spawns
@@ -179,15 +182,18 @@ test('the teammate never runs looser than the lead, and runs as default when the
   expect(seen.spawns[0]?.argv).not.toContain('--agent')
 })
 
-test('a second call with the same description gets its own name', async ($, on) => {
-  const { submitted } = engine(on)
+test('a second call with the same description gets its own name while the first works', async ($, on) => {
+  let finish = () => {}
+  const hold = new Promise<void>(resolve => (finish = resolve))
+  const { submitted } = engine(on, { processes: [{ hold }, { hold }] })
   await start($)
   const first = await $.tool.call(dispatchCall)
   const second = await $.tool.call(dispatchCall)
-  await submitted()
-  await submitted()
   expect(first.result).toMatchObject({ agentId: 'count-lines' })
   expect(second.result).toMatchObject({ agentId: 'count-lines-2' })
+  finish()
+  await submitted()
+  await submitted()
 })
 
 test('two worktree calls of one message with the same description each get a name and a report', async ($, on) => {
@@ -265,26 +271,53 @@ test('a failed run is reported as failed, with what it printed', async ($, on) =
   expect(of('four')).toMatch(/^Teammate "four" failed \(could not run: .*no such file\)\.$/)
 })
 
-test('a worktree call makes a worktree, runs in it, and destroys it when the teammate is stopped', async ($, on) => {
-  const { seen, submitted } = engine(on, { processes: [{ stdout: done('on branch lab/count-lines.x1') }] })
+test('a worktree call makes a worktree, runs in it, and destroys it before the report arrives', async ($, on) => {
+  let destroyed = () => {}
+  const { seen, submitted, spawned } = engine(on, {
+    processes: [{ stdout: done('on branch lab/count-lines.x1') }],
+    destroying: new Promise<void>(resolve => (destroyed = resolve)),
+  })
   await start($)
   await $.tool.call({ ...dispatchCall, isolation: 'worktree' })
-  await submitted()
+  await spawned()
   expect(seen.scripts).toContainEqual(['team-worktree.sh', 'create', '/repo', 'count-lines'])
   const [request] = seen.spawns
   expect(request?.cwd).toBe(`${WORKTREES}/count-lines.x1`)
   expect(request?.input).toContain(`Work only in the git worktree at ${WORKTREES}/count-lines.x1.`)
   expect(request?.input).toContain('lab/count-lines.x1')
+  // The report waits until the worktree is gone: its branch then has all the work.
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
+  expect(seen.texts).toEqual([])
+  destroyed()
+  expect(await submitted()).toBe('Teammate "count-lines" finished. Its report, in full:\n\non branch lab/count-lines.x1')
+})
+
+test('a report whose worktree cannot be destroyed says where the worktree stays', async ($, on) => {
+  const { submitted } = engine(on, { destroyFails: true, processes: [{ stdout: done('done') }] })
+  await start($)
+  await $.tool.call({ ...dispatchCall, isolation: 'worktree' })
+  expect(await submitted()).toBe(
+    `Teammate "count-lines" finished. Its worktree could not be destroyed and stays at ${WORKTREES}/count-lines.x1: the worktree has changes Its report, in full:\n\ndone`,
+  )
+})
+
+test('a stop destroys the worktree of a working teammate', async ($, on) => {
+  const { seen, spawned } = engine(on, { processes: [{ hold: new Promise<void>(() => {}) }] })
+  await start($)
+  await $.tool.call({ ...dispatchCall, isolation: 'worktree' })
+  await spawned()
   expect(seen.scripts.filter(script => script[1] === 'destroy')).toEqual([])
   await $.tool.call({ tool: 'TaskStop', task_id: 'count-lines' })
+  expect(seen.killed).toBe(1)
   expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
 })
 
 test('a stop whose worktree cannot be destroyed still stops, and says where the worktree stays', async ($, on) => {
-  const { submitted } = engine(on, { destroyFails: true })
+  const { spawned } = engine(on, { destroyFails: true, processes: [{ hold: new Promise<void>(() => {}) }] })
   await start($)
   await $.tool.call({ ...dispatchCall, isolation: 'worktree' })
-  await submitted()
+  await spawned()
   const stopped = await $.tool.call({ tool: 'TaskStop', task_id: 'count-lines' })
   expect(stopped.result).toMatchObject({
     task_id: 'count-lines',
@@ -306,40 +339,44 @@ test('a session that ends while a worktree is made starts no process and destroy
   expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
 })
 
-test('a worktree is destroyed when the session ends', async ($, on) => {
-  const { seen, submitted } = engine(on)
+test('the worktree of a working teammate is destroyed when the session ends', async ($, on) => {
+  const { seen, spawned } = engine(on, { processes: [{ hold: new Promise<void>(() => {}) }] })
   await start($)
   await $.tool.call({ ...dispatchCall, isolation: 'worktree' })
-  await submitted()
+  await spawned()
   await $.session.end({ reason: 'other', sessionId: 'lead', resume: { id: 'lead' } })
+  expect(seen.killed).toBe(1)
   expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
 })
 
-test('a message to an idle teammate resumes its session', async ($, on) => {
-  const { seen, submitted } = engine(on, {
-    processes: [{ stdout: done('first', 'session-9') }, { stdout: done('second', 'session-9') }],
-  })
+test('a teammate whose conversation ended while its worktree was destroyed tells the next one nothing', async ($, on) => {
+  let destroyed = () => {}
+  const { seen, spawned } = engine(on, { destroying: new Promise<void>(resolve => (destroyed = resolve)) })
   await start($)
-  await $.tool.call({ ...dispatchCall, model: 'sonnet' })
-  expect(await submitted()).toContain('first')
-  const sent = await $.tool.call({ tool: 'SendMessage', to: 'count-lines', message: 'now count words' })
-  expect(sent.result).toMatchObject({ success: true })
-  expect(await submitted()).toBe('Teammate "count-lines" finished. Its report, in full:\n\nsecond')
-  const argv = seen.spawns[1]?.argv ?? []
-  expect(argv.slice(argv.indexOf('--resume'), argv.indexOf('--resume') + 2)).toEqual(['--resume', 'session-9'])
-  expect(argv).toContain('sonnet')
-  expect(seen.spawns[1]?.input).toBe('now count words')
+  await $.tool.call({ ...dispatchCall, isolation: 'worktree' })
+  await spawned()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await $.session.end({ reason: 'clear', sessionId: 'lead', resume: { id: 'lead' } })
+  await start($)
+  destroyed()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await $.prompt.submit({ text: 'a new conversation', wait: true, origin: { kind: 'sdk' } })
+  expect(seen.texts).toEqual(['a new conversation'])
+  expect(seen.contexts).toEqual([[]])
 })
 
-test('a follow-up runs where the first run did, wherever the lead is by then', async ($, on) => {
+test('a teammate ends when it reports: a message to it passes on, and its name is free again', async ($, on) => {
   const { seen, submitted } = engine(on)
   await start($)
-  await $.tool.call(dispatchCall)
+  const first = await $.tool.call(dispatchCall)
   await submitted()
-  seen.cwd = '/repo/.claude/worktrees/elsewhere'
-  await $.tool.call({ tool: 'SendMessage', to: 'count-lines', message: 'and the tests?' })
+  const sent = await $.tool.call({ tool: 'SendMessage', to: 'count-lines', message: 'and the tests?' })
+  expect(sent.result).toBe('engine')
+  expect(seen.passed).toEqual(['SendMessage'])
+  expect(seen.spawns).toHaveLength(1)
+  const second = await $.tool.call(dispatchCall)
   await submitted()
-  expect(seen.spawns.map(request => request.cwd)).toEqual(['/repo', '/repo'])
+  expect([first.result, second.result]).toMatchObject([{ agentId: 'count-lines' }, { agentId: 'count-lines' }])
 })
 
 test('a message to a working teammate is refused and starts nothing', async ($, on) => {
@@ -353,18 +390,6 @@ test('a message to a working teammate is refused and starts nothing', async ($, 
   expect(seen.spawns).toHaveLength(1)
   finish()
   await submitted()
-})
-
-test('two messages of one message to an idle teammate resume its session once', async ($, on) => {
-  const { seen, submitted } = engine(on)
-  await start($)
-  await $.tool.call(dispatchCall)
-  await submitted()
-  const message = { tool: 'SendMessage', to: 'count-lines', message: 'and the tests?' } as const
-  const sent = await Promise.all([$.tool.call(message), $.tool.call(message)])
-  await submitted()
-  expect(sent.filter(answer => answer.deny).map(answer => answer.deny)).toEqual([expect.stringMatching(/still working/)])
-  expect(seen.spawns).toHaveLength(2)
 })
 
 test('a message to any other name passes on', async ($, on) => {
