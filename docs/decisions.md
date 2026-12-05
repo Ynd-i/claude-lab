@@ -111,6 +111,8 @@ The teammate's binary is the lead's own, which the mod reads with `ps` from the 
 
 `TaskStop` ends the process. In one run, the teammate's process was gone within 2 seconds of the `TaskStop` call, 88 seconds before its own command would have ended. The end of the session does the same for a teammate that still works.
 
+The lead ends when its input closes, unless the input is a named pipe. In Claude Code 2.1.337, a lead that read from a named pipe still ran 30 seconds after the pipe closed, in 6 of 6 runs, with and without the lab's mods. A lead that read from an ordinary pipe ended within 2 seconds in 4 of 4 runs, one of them after a teammate's report.
+
 The mod loads through `CLAUDE_CODE_PLUGIN_DIRS`, which the desktop app's environment editor can set. The mod acts only in a session that is not interactive, so it has no effect in an interactive CLI session. The dispatch rules join the system prompt as a section of their own, because the app cannot pass `--append-system-prompt`.
 
 A command that the lead runs in its shell inherits `CLAUDE_CODE_PLUGIN_DIRS`. A `claude -p` run started there would load the mod, start teammates, and end before any report. So the lead sets `CLAUDE_LAB_LEAD` to its own process id, and the mod stays out of a session that finds another lead's id there. A teammate starts with the same variable.
