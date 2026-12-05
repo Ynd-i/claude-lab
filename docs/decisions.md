@@ -104,7 +104,7 @@ A command that the lead runs in its shell inherits `CLAUDE_CODE_PLUGIN_DIRS`. A 
 
 An independent review of the first version found these gaps, and each has a test now:
 
-- The engine drops a prompt while a Stop stands, and the call still resolves. A report that finished then was lost. The mod keeps a dropped report and adds it to the next prompt that enters.
+- The engine drops a prompt while a Stop stands, and the call still resolves. A report that finished then was lost. The mod keeps a dropped report and adds it to the next prompt that enters. A slash command does not take it, because the model may never read that prompt. The end of the conversation discards it.
 - A stop destroyed the worktree while the process could still write to it. The stop now waits until the process is gone. When the worktree cannot be destroyed, the stop still succeeds and says where the worktree stays.
 - With agent teams on in the user's settings, a named `Agent` call in a teammate starts an in-process teammate, which the `teammates-only` mod lets through. A teammate therefore starts without the `Agent` tool.
 - A follow-up ran in the lead's current folder. A session resumes only in the folder where it started, so the mod keeps that folder for each teammate.

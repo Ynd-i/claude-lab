@@ -37,7 +37,8 @@ type Call = {
 const team = new Map<string, Teammate>()
 
 // Reports that the lead did not take: it drops a prompt while a Stop stands.
-// They ride along with the next prompt that enters.
+// They ride along with the next prompt that enters, but not with a slash
+// command, which the model may never read.
 const unsent: string[] = []
 
 // The dispatch prompt, read at session start in a session this mod acts in. It
@@ -333,7 +334,7 @@ export const register: Register = on => {
   )
 
   on('prompt.submit', async ($, e, next) => {
-    if (dispatch === null || unsent.length === 0) return next(e)
+    if (dispatch === null || unsent.length === 0 || e.command) return next(e)
     const waiting = unsent.splice(0)
     const entered = await next({ ...e, context: [...(e.context ?? []), ...waiting] })
     if (entered.drop !== undefined) unsent.unshift(...waiting)
@@ -353,7 +354,11 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
-    if (dispatch !== null) await Promise.all([...team.values()].map(t => end($, t).catch(() => undefined)))
+    if (dispatch !== null) {
+      // A report of this conversation has no place in the next one.
+      unsent.length = 0
+      await Promise.all([...team.values()].map(t => end($, t).catch(() => undefined)))
+    }
     return next(e)
   })
 }

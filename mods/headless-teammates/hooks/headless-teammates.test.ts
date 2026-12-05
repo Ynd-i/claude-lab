@@ -33,8 +33,8 @@ const engine = (on: On, options: Options = {}) => {
     waiting: [] as ((text: string) => void)[],
     contexts: [] as (readonly string[])[],
     cwd: '/repo',
+    drops: options.drops ?? 0,
   }
-  let drops = options.drops ?? 0
   const processes = [...(options.processes ?? [])]
   const env: Record<string, string | undefined> = {
     HOME: '/home/me',
@@ -89,8 +89,8 @@ const engine = (on: On, options: Options = {}) => {
     return { value: { code: run.code ?? 0, signal: null } }
   })
   on('prompt.submit', (_, e) => {
-    if (drops > 0) {
-      drops -= 1
+    if (seen.drops > 0) {
+      seen.drops -= 1
       return { drop: 'a Stop stands' }
     }
     seen.contexts.push(e.context ?? [])
@@ -223,6 +223,27 @@ test('a report that the lead drops rides along with the next prompt that enters'
   expect(seen.contexts).toEqual([[`Teammate "count-lines" finished. Its report, in full:\n\n${REPORT}`]])
   await $.prompt.submit({ text: 'and now?', wait: true, origin: { kind: 'sdk' } })
   expect(seen.contexts[1]).toEqual([])
+})
+
+test('a waiting report is not spent on a slash command, and does not outlive the conversation', async ($, on) => {
+  const { seen, spawned } = engine(on, { drops: 1, processes: [{ stdout: done('first') }, { stdout: done('second') }] })
+  await start($)
+  await $.tool.call(dispatchCall)
+  await spawned()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await $.prompt.submit({ text: '/context', wait: true, origin: { kind: 'sdk' }, command: { name: 'context' } as never })
+  expect(seen.contexts).toEqual([[]])
+  await $.prompt.submit({ text: 'what did it find?', wait: true, origin: { kind: 'sdk' } })
+  expect(seen.contexts[1]).toEqual(['Teammate "count-lines" finished. Its report, in full:\n\nfirst'])
+
+  seen.drops = 1
+  await $.tool.call({ ...dispatchCall, description: 'other piece' })
+  await spawned(2)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await $.session.end({ reason: 'clear', sessionId: 'lead', resume: { id: 'lead' } })
+  await start($)
+  await $.prompt.submit({ text: 'a new conversation', wait: true, origin: { kind: 'sdk' } })
+  expect(seen.contexts[2]).toEqual([])
 })
 
 test('a failed run is reported as failed, with what it printed', async ($, on) => {

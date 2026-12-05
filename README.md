@@ -64,7 +64,7 @@ The desktop app starts Claude Code without a terminal, so the launcher and the t
 
 In such a session:
 
-- **An `Agent` call returns at once.** The call's result gives the teammate's name, which is made from the call's description. The report arrives later as a new turn, whole. A report that arrives while you have stopped the lead comes with your next prompt.
+- **An `Agent` call returns at once.** The call's result gives the teammate's name, which is made from the call's description. The report arrives later as a new turn, whole. A report that arrives while you have stopped the lead comes with your next prompt that is not a slash command.
 - **A finished teammate stays available.** `SendMessage` to its name resumes its session, and the answer arrives the same way. `TaskStop` with its name stops it.
 - **A teammate runs like a subagent would.** It uses the call's model, or else the model of its agent definition, or else the lead's model. It starts with the lead's permission mode.
 - **A teammate can work in its own git worktree.** With `isolation: "worktree"`, the teammate's process starts in the worktree. The worktree is destroyed when the teammate is stopped or the session ends.
