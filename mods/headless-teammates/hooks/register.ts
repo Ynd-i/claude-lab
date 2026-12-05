@@ -13,6 +13,10 @@ import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
 // teammate, and a `claude -p` run that the lead starts from its shell, are left
 // alone. Every other event passes on unchanged, so the tmux teammates of
 // `claude-lab ui` are left alone even when this mod is loaded there.
+// Each teammate gets a session id that the mod chooses, and the mod tells
+// usage.sh the id and the name before the process starts, so that `claude-lab
+// usage` finds the teammate. When the lead's conversation ends, the mod gives
+// usage.sh the SessionEnd input that saves the usage record.
 // See dispatch-headless.md for what the model is told.
 
 // One working teammate of this lead. A teammate that has reported or was
@@ -114,6 +118,11 @@ async function worktreeScript($: EngineInterface, args: readonly string[]): Prom
   return done.stdout.trim()
 }
 
+// Runs usage.sh, which only reports: a failure of it never stops a teammate or a hook.
+async function usageScript($: EngineInterface, args: readonly string[], stdin?: string): Promise<void> {
+  await $.process.run(['/bin/bash', `${labOf($.plugin.root)}/usage.sh`, ...args], { stdin, timeoutMs: 5000 }).catch(() => undefined)
+}
+
 // The lead's own binary, so a teammate runs the same version, and no `claude`
 // has to be on the PATH of an app that bundles its own.
 async function leadExecutable($: EngineInterface): Promise<string> {
@@ -160,7 +169,7 @@ async function cleanEnv($: EngineInterface): Promise<string[]> {
   return Object.entries(set).flatMap(([key, value]) => (value === undefined ? [] : [`${key}=${value}`]))
 }
 
-async function argvOf($: EngineInterface, call: Call): Promise<string[]> {
+async function argvOf($: EngineInterface, call: Call, sessionId: string): Promise<string[]> {
   const [exe, mode, env] = await Promise.all([leadExecutable($), leadMode($), cleanEnv($)])
   return [
     '/usr/bin/env',
@@ -170,6 +179,8 @@ async function argvOf($: EngineInterface, call: Call): Promise<string[]> {
     '-p',
     '--output-format',
     'json',
+    '--session-id',
+    sessionId,
     ...flagsFrom(call),
     '--permission-mode',
     mode,
@@ -218,7 +229,9 @@ async function run($: EngineInterface, t: Teammate, call: Call, brief: string): 
   let err = ''
   let finish: ProcessSpawnResult | Error
   try {
-    const argv = await argvOf($, call)
+    const sessionId = crypto.randomUUID()
+    await usageScript($, ['--teammate', await $.session.id(), sessionId, t.name])
+    const argv = await argvOf($, call, sessionId)
     const cwd = t.worktree ?? (await $.session.cwd())
     if (t.isStopped) return
     const stream = $.process.spawn({ argv, input: brief, cwd })
@@ -356,6 +369,13 @@ export const register: Register = on => {
       conversationsEnded += 1
       unsent.length = 0
       await Promise.all([...team.values()].map(t => end($, t)))
+      // As the launcher's SessionEnd hook does in the CLI, usage.sh saves the
+      // record of the conversation that ends. Its transcript is named after its id.
+      const { transcriptPath } = await $.session.info()
+      if (transcriptPath !== '') {
+        const folder = transcriptPath.slice(0, transcriptPath.lastIndexOf('/'))
+        await usageScript($, ['--hook'], JSON.stringify({ hook_event_name: 'SessionEnd', transcript_path: `${folder}/${e.sessionId}.jsonl` }))
+      }
     }
     return next(e)
   })
