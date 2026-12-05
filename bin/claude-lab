@@ -88,5 +88,6 @@ bash "$lab/team-worktree.sh" sweep "$PWD" >/dev/null 2>&1 &
 
 exec claude --plugin-dir "$lab/mods/run-block" \
   --plugin-dir "$lab/mods/teammates-only" \
-  --plugin-dir "$lab/mods/teammate-report" --settings "$settings" \
+  --plugin-dir "$lab/mods/teammate-report" \
+  --plugin-dir "$lab/mods/teammate-ask" --settings "$settings" \
   --append-system-prompt "$(cat "$lab/dispatch.md")" "$@"

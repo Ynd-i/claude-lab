@@ -111,8 +111,6 @@ The teammate's binary is the lead's own, which the mod reads with `ps` from the 
 
 `TaskStop` ends the process. In one run, the teammate's process was gone within 2 seconds of the `TaskStop` call, 88 seconds before its own command would have ended. The end of the session does the same for a teammate that still works.
 
-The lead ends when its input closes, unless the input is a named pipe. In Claude Code 2.1.337, a lead that read from a named pipe still ran 30 seconds after the pipe closed, in 6 of 6 runs, with and without the lab's mods. A lead that read from an ordinary pipe ended within 2 seconds in 4 of 4 runs, one of them after a teammate's report.
-
 The mod loads through `CLAUDE_CODE_PLUGIN_DIRS`, which the desktop app's environment editor can set. The mod acts only in a session that is not interactive, so it has no effect in an interactive CLI session. The dispatch rules join the system prompt as a section of their own, because the app cannot pass `--append-system-prompt`.
 
 A command that the lead runs in its shell inherits `CLAUDE_CODE_PLUGIN_DIRS`. A `claude -p` run started there would load the mod, start teammates, and end before any report. So the lead sets `CLAUDE_LAB_LEAD` to its own process id, and the mod stays out of a session that finds another lead's id there. A teammate starts with the same variable.
@@ -127,6 +125,40 @@ An independent review of the first version found these gaps, and each has a test
 - The worktree script ran under the 30-second default of a mod's command. It now gets 10 minutes, the longest that the engine allows.
 
 A later review found one more gap, and it has a test too. A call that the person interrupted while its worktree was made still started a teammate. The engine goes on without a hook whose call was interrupted, but the hook runs on, and the lead never got the teammate's name. So the lead could not stop the teammate or expect its report. In the test, the teammate ran to its end, and its report arrived as a new turn. Once the worktree exists, the mod now checks whether the call was interrupted. If it was, the mod starts no process and destroys the worktree.
+
+## The lead is told when a teammate waits for approval
+
+When a teammate's call needs the person's approval, Claude Code draws the dialog in the lead's pane and tells the lead's model nothing. The `teammate-ask` mod tells it which teammate waits, for which call, and why. The lead cannot answer: Claude Code keeps that answer for the person. So the message tells the lead to say so to the user in one line, and to stop the teammate with `TaskStop` when the call should not run.
+
+The request that led to it was a teammate whose Bash call Claude Code could not parse. Claude Code marks that check as one that no classifier may approve, and its denial text says a deleting command "needs the user". The lead did not know the teammate waited. That check rarely blocks such a script, so no rule against heredoc scripts went into the brief.
+
+What a throwaway prototype measured, on Claude Code 2.1.337 with a Haiku lead, in the default permission mode, with a teammate that ran `echo hi )`:
+
+- A pane teammate loads the lead's `--plugin-dir` mods, so one mod runs in the lead and in each teammate.
+- In the teammate, `tool.check` resolves with `ask` before the request is forwarded to the lead. The lead's notification came 40 ms, 143 ms and 297 ms later in three runs. A note that the hook writes and awaits before it returns the verdict is on disk when the lead looks.
+- In the lead, `classic.Notification` fires with the type `worker_permission_prompt` and the message `asker needs permission for Bash`. It names the teammate and the tool, and has no command.
+- `classic.PermissionRequest` fired in neither process. The lead's `session.receive` did not see the request, and the team's inbox file stayed empty. So the call's details come from the teammate.
+- The teammate's own address is only in its process arguments, as `--agent-id asker@session-164f6d67`. The session's `agentType` was `general-purpose`. The mod reads the arguments with `ps`, from the process id in the hook's environment.
+- `$.prompt.submit` inside the `classic.Notification` hook is refused, because it would wait on the turn that the hook may hold. From `$.clock.after(0, ...)` it works. With `wait: false`, the lead took a turn 2 seconds later while the dialog was still open.
+
+The teammate writes the call to `<name>@<team>.ask` in the folder that holds the `.report` files, and the lead reads it when the notification arrives. The mod never changes a verdict, and a failed write does not fail the check. The note stays after it is read. It holds only the latest call, so two calls of one teammate that ask at once both show the later one. `team-report.sh` deletes files with `find -mtime +1`, which matches a file that is at least two days old.
+
+A real session then showed a second place for the dialog. What it measured, on Claude Code 2.1.337 with a Haiku lead, in the mode that skips permission prompts, with a teammate whose call Claude Code's person-only safety check caught ("Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal"):
+
+- The dialog opened in the teammate's own pane, not the lead's. The lead's process got no notification, so the first build told the lead nothing.
+- The dialog says "Claude Code will automatically block this request in 1:53, to avoid holding up an unattended session", seven seconds in. So the window is 2 minutes. After the block, the teammate reported the call as blocked, 2 minutes 15 seconds after it started.
+- In the teammate, `tool.check` resolved `ask` with the check's reason. `classic.PermissionRequest` fired 25 ms later, with `tool_name`, `tool_input` and `permission_mode: "bypassPermissions"`, and its `next(e)` resolved `{}`. `classic.Notification` of type `permission_prompt` ("Claude needs your permission") fired 6 seconds later.
+- From a `$.clock.after(0, ...)` timer in the teammate, `$.session.send({ to: 'team-lead', text })` resolved `{ isDelivered: true }`. The lead's `session.receive` saw it 0.85 s later, with the origin `{ kind: 'peer', plugin, teammate: 'asker' }`, and the lead took a turn on it while the dialog was still open.
+- In the default permission mode, where the dialog goes to the lead, `classic.PermissionRequest` fired in neither process within 76 seconds. So the two places do not overlap: a `classic.PermissionRequest` in a teammate means that the dialog is in that teammate's pane.
+- A `$.tool.check` query in the mode that skips permission prompts gave `ask` with that reason for the blocked command, and for a harmless Python heredoc that holds a JavaScript template literal and is followed by a `grep` line. It gave `allow` for `echo hi )`. In the default mode, `echo hi )` asks with the reason "Parse error".
+
+No single event covers both places. The notification of the lead's pane never fires for a dialog in the teammate's pane, and `classic.PermissionRequest` never fires for a dialog in the lead's pane. So the mod has two paths. The teammate's `classic.PermissionRequest` hook sends the message to `team-lead` itself, with the reason from the latest `tool.check` when it is the same call. The hook passes the request on and never decides it. One function builds both messages, and only the place of the dialog differs.
+
+With the mod, both places were run again. In the mode that skips permission prompts, the message reached the lead while the teammate's dialog still showed 1:47. The lead told the user and left the teammate alone. Claude Code blocked the call after 2 minutes, the teammate reported the block, and its pane closed. In the default mode, the lead got one message for the dialog in its own pane.
+
+Later runs showed that the place of the dialog follows the permission mode and not the kind of check. The same person-only command, the harmless heredoc, opened its dialog in the lead's pane in the default mode and in the accept-edits mode, with one message to the lead each time and no timed block. In the mode that skips permission prompts it opened in the teammate's own pane. Auto mode was not measured. In one run on Haiku the lead could not start a teammate there, because the classifier gave no verdict for an `Agent` call whose input a hook had changed.
+
+Two independent reviews then found gaps, and each has a test or a check now. The mod's tests faked the shell commands, so a writer and a reader that disagreed still passed. The shell work is now `team-ask.sh`, and `tests/team-ask.test.sh` runs it for real, with quotes, backticks, `$(id)`, a backslash and a newline in the note. The lead's path treats a note of another tool than the notification's as no note. The teammate's path sends only when no other hook answered the request. The call is fenced in the notice, with a fence longer than any run of backticks in it, and the notice says that the fenced text is data.
 
 ## A guard blocks `tmux kill-*` on the layout's own server
 

@@ -64,6 +64,15 @@ Write one message. Give each teammate's result in a few lines under its name,
 or one combined summary when the pieces answer a single question. Check a
 result before you rely on it.
 
+## When a teammate waits for approval
+
+A teammate's call can need the user's approval. The user sees the call in a
+dialog in this session or in the teammate's pane, and a message tells you which
+teammate waits, which call it is, and which of the two places holds the dialog.
+You cannot approve it. Tell the user in one line which teammate
+waits and for what. When the call should not run, stop the teammate with
+TaskStop. Otherwise the teammate goes on when the user answers.
+
 ## When a teammate reports
 
 A teammate ends once its report reaches you, as a subagent does. Its pane
