@@ -260,7 +260,7 @@ async function end($: EngineInterface, t: Teammate): Promise<string> {
   return removeWorktree($, t)
 }
 
-async function startTeammate($: EngineInterface, call: Call) {
+async function startTeammate($: EngineInterface, call: Call, signal: AbortSignal) {
   if (call.agentId) return { deny: NO_NESTING }
   if (call.subagent_type === 'fork') return { deny: NO_FORK }
   if (call.isolation && call.isolation !== 'worktree') return { deny: NO_ISOLATION }
@@ -277,10 +277,13 @@ async function startTeammate($: EngineInterface, call: Call) {
       return { deny: `Blocked: the teammate could not start: ${error instanceof Error ? error.message : String(error)}` }
     }
     // The session can end while the worktree is made, and then nobody is left
-    // to stop a teammate that starts now.
-    if (team.get(t.name) !== t) {
+    // to stop a teammate that starts now. The person can interrupt the call,
+    // and then the lead never learns the name of a teammate that starts now.
+    const isGone = team.get(t.name) !== t
+    if (isGone || signal.aborted) {
+      team.delete(t.name)
       await removeWorktree($, t)
-      return { deny: 'Blocked: the session ended before the teammate could start.' }
+      return { deny: `Blocked: ${isGone ? 'the session ended' : 'the call was interrupted'} before the teammate could start.` }
     }
     brief = `${brief}\n\n${worktreeBrief(t.worktree)}`
   }
@@ -327,7 +330,7 @@ export const register: Register = on => {
 
   // tool.run fires once the call is allowed, so settings PreToolUse hooks and
   // permission rules decide before a teammate starts; tool.call answers ahead of them.
-  on('tool.run', { tool: 'Agent' }, ($, e, next) => (dispatch === null ? next(e) : startTeammate($, e as Call))).catch(
+  on('tool.run', { tool: 'Agent' }, ($, e, next) => (dispatch === null ? next(e) : startTeammate($, e as Call, next.signal))).catch(
     ($, e, next) => (next.called ? next(e) : { deny: `Blocked: the headless-teammates mod could not start this agent: ${next.error.message ?? next.error.kind}` }),
   )
 

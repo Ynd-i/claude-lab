@@ -124,6 +124,8 @@ An independent review of the first version found these gaps, and each has a test
 - A session that ended while a worktree was made left a process and a worktree that nobody would stop.
 - The worktree script ran under the 30-second default of a mod's command. It now gets 10 minutes, the longest that the engine allows.
 
+A later review found one more gap, and it has a test too. A call that the person interrupted while its worktree was made still started a teammate. The engine goes on without a hook whose call was interrupted, but the hook runs on, and the lead never got the teammate's name. So the lead could not stop the teammate or expect its report. In the test, the teammate ran to its end, and its report arrived as a new turn. Once the worktree exists, the mod now checks whether the call was interrupted. If it was, the mod starts no process and destroys the worktree.
+
 ## A guard blocks `tmux kill-*` on the layout's own server
 
 A teammate ran a bare `tmux kill-server` during a test and closed the whole layout. `guard-tmux.sh` blocks a `tmux kill-*` command that has no `-L` or `-S`.
