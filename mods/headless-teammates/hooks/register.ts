@@ -7,8 +7,9 @@ import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
 // conversation as one such process and owns its whole life: it answers the call
 // at once, submits the report whole as a new turn when the process ends, resumes
 // the session for a follow-up SendMessage, and stops it with TaskStop.
-// Only a session without a terminal that is not itself a teammate is touched.
-// Every other event passes on unchanged, so the tmux teammates of
+// Only a session without a terminal is touched, and only the topmost one: a
+// teammate, and a `claude -p` run that the lead starts from its shell, are left
+// alone. Every other event passes on unchanged, so the tmux teammates of
 // `claude-lab ui` are left alone even when this mod is loaded there.
 // See dispatch-headless.md for what the model is told.
 
@@ -17,9 +18,10 @@ import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
 type Teammate = {
   name: string // unique in the session, and the agentId the model uses
   sessionId: string | null // the headless session, known after its first run
+  cwd: string | null // where its process runs, fixed at its first run: a session resumes only there
   worktree: string | null // its git worktree, when the call asked for one
   flags: readonly string[] // --model, --effort and --agent, from the call
-  work: { stop: () => void } | null
+  work: { stop: () => Promise<void> } | null // resolves when the process is gone
 }
 
 type Call = {
@@ -34,6 +36,10 @@ type Call = {
 
 const team = new Map<string, Teammate>()
 
+// Reports that the lead did not take: it drops a prompt while a Stop stands.
+// They ride along with the next prompt that enters.
+const unsent: string[] = []
+
 // The dispatch prompt, read at session start in a session this mod acts in. It
 // is null everywhere else, which is how every hook knows to pass on.
 let dispatch: string | null = null
@@ -41,6 +47,7 @@ let dispatch: string | null = null
 const RULE = 'would run on the 5-minute prompt cache, which this session does not allow'
 const NO_WORKFLOW = `Blocked: workflow agents ${RULE}. Run the same plan with teammates: one Agent call per agent the workflow would start, all in one message.`
 const NO_NESTING = `Blocked: an agent started from here ${RULE}. Do the work yourself, or end with a note that it needs another teammate.`
+const NO_FORK = `Blocked: a fork ${RULE}. Start a teammate with a complete brief instead: it sees none of this conversation.`
 const NO_ISOLATION = 'Blocked: a teammate runs on this machine, so only isolation "worktree" is available. Call again with isolation "worktree" or without isolation.'
 const CLOSING =
   'End with your result as your final answer. It is delivered to the caller automatically, so do not also send it as a message.'
@@ -77,11 +84,18 @@ function labOf(pluginRoot: string): string {
   return pluginRoot.slice(0, pluginRoot.lastIndexOf('/mods/'))
 }
 
+// The pid of the lead's claude process.
+async function leadPid($: EngineInterface): Promise<string> {
+  return (await $.process.hookEnv()).CLAUDE_PID ?? ''
+}
+
 // team-worktree.sh names a lead's worktrees after the pid of its claude process.
+// A checkout of a large repository can take minutes, so the script gets the
+// longest time that a mod's command may run.
 async function worktreeScript($: EngineInterface, args: readonly string[]): Promise<string> {
-  const { CLAUDE_PID } = await $.process.hookEnv()
   const done = await $.process.run(['/bin/bash', `${labOf($.plugin.root)}/team-worktree.sh`, ...args], {
-    env: { CLAUDE_LAB_PID: CLAUDE_PID ?? '' },
+    env: { CLAUDE_LAB_PID: await leadPid($) },
+    timeoutMs: 600_000,
   })
   if (done.exitCode !== 0) throw new Error(done.stderr.trim() || `team-worktree.sh ${args[0]} failed`)
   return done.stdout.trim()
@@ -90,8 +104,7 @@ async function worktreeScript($: EngineInterface, args: readonly string[]): Prom
 // The lead's own binary, so a teammate runs the same version, and no `claude`
 // has to be on the PATH of an app that bundles its own.
 async function leadExecutable($: EngineInterface): Promise<string> {
-  const { CLAUDE_PID } = await $.process.hookEnv()
-  const found = await $.process.run(['/bin/ps', '-o', 'comm=', '-p', CLAUDE_PID ?? ''])
+  const found = await $.process.run(['/bin/ps', '-o', 'comm=', '-p', await leadPid($)])
   return found.stdout.trim() || 'claude'
 }
 
@@ -106,8 +119,9 @@ async function leadMode($: EngineInterface): Promise<string> {
 // ANTHROPIC_MODEL is the lead's model. A headless session takes its model from
 // --model, then from its agent's definition, then from this variable, so a
 // teammate inherits the lead's model exactly where a subagent would.
-async function cleanEnv($: EngineInterface, name: string): Promise<string[]> {
-  const [home, user, shell, lang, tmpdir, path, config, model] = await Promise.all([
+// CLAUDE_LAB_LEAD keeps this mod out of the teammate: see the gate.
+async function cleanEnv($: EngineInterface): Promise<string[]> {
+  const [home, user, shell, lang, tmpdir, path, config, model, lead] = await Promise.all([
     $.env.get('HOME'),
     $.env.get('USER'),
     $.env.get('SHELL'),
@@ -116,6 +130,7 @@ async function cleanEnv($: EngineInterface, name: string): Promise<string[]> {
     $.env.get('PATH'),
     $.env.get('CLAUDE_CONFIG_DIR'),
     $.session.model(),
+    leadPid($),
   ])
   const set = {
     HOME: home,
@@ -127,31 +142,34 @@ async function cleanEnv($: EngineInterface, name: string): Promise<string[]> {
     PATH: path,
     CLAUDE_CONFIG_DIR: config,
     ANTHROPIC_MODEL: model || undefined,
-    CLAUDE_LAB_TEAMMATE: name,
+    CLAUDE_LAB_LEAD: lead,
   }
   return Object.entries(set).flatMap(([key, value]) => (value === undefined ? [] : [`${key}=${value}`]))
 }
 
 // One run of a teammate's process. A run that is stopped before its process
 // exists starts none.
-type Run = { isStopped: boolean; kill: () => void }
+type Run = { isStopped: boolean; kill: () => Promise<unknown> }
 
 // Runs the teammate's process on `text`: its brief at first, a follow-up after.
 // The teammate is working from here on, before its process exists: the calls
 // of one message run together, and a second message must find it working.
 function launch($: EngineInterface, t: Teammate, text: string): void {
-  const run: Run = { isStopped: false, kill: () => {} }
+  const run: Run = { isStopped: false, kill: async () => {} }
   t.work = {
     stop: () => {
       run.isStopped = true
-      run.kill()
+      return run.kill().then(
+        () => undefined,
+        () => undefined,
+      )
     },
   }
   void watch($, t, text, run)
 }
 
 async function argvOf($: EngineInterface, t: Teammate): Promise<string[]> {
-  const [exe, mode, env] = await Promise.all([leadExecutable($), leadMode($), cleanEnv($, t.name)])
+  const [exe, mode, env] = await Promise.all([leadExecutable($), leadMode($), cleanEnv($)])
   return [
     '/usr/bin/env',
     '-i',
@@ -166,8 +184,11 @@ async function argvOf($: EngineInterface, t: Teammate): Promise<string[]> {
     mode,
     '--plugin-dir',
     `${labOf($.plugin.root)}/mods/teammates-only`,
+    // No agent at all: with agent teams on in the user's settings, a named Agent
+    // call would start an in-process teammate, which teammates-only lets through.
     '--disallowedTools',
     'Workflow',
+    'Agent',
   ]
 }
 
@@ -195,9 +216,10 @@ async function watch($: EngineInterface, t: Teammate, text: string, run: Run): P
   let ended: ProcessSpawnResult | Error
   try {
     const argv = await argvOf($, t)
+    t.cwd ??= await $.session.cwd()
     if (run.isStopped) return
-    const stream = $.process.spawn({ argv, input: text, ...(t.worktree ? { cwd: t.worktree } : {}) })
-    run.kill = () => void stream.return({ code: null, signal: 'SIGTERM' })
+    const stream = $.process.spawn({ argv, input: text, cwd: t.cwd })
+    run.kill = () => stream.return({ code: null, signal: 'SIGTERM' })
     for (;;) {
       const piece = await stream.next()
       if (piece.done) {
@@ -217,21 +239,25 @@ async function watch($: EngineInterface, t: Teammate, text: string, run: Run): P
   const told = outcome.isSuccess
     ? `Teammate "${t.name}" finished. Its report, in full:\n\n${outcome.report}`
     : `Teammate "${t.name}" failed (${outcome.exit}).${outcome.printed ? ` What it printed:\n\n${outcome.printed}` : ''}`
-  // The lead may have ended meanwhile, and then no one is left to tell.
-  await $.prompt.submit({ text: told }).catch(() => undefined)
+  // A dropped prompt resolves, and a lead that has ended rejects.
+  const sent = await $.prompt.submit({ text: told }).catch(() => ({ drop: 'the session ended' }))
+  if (sent.drop !== undefined) unsent.push(told)
 }
 
-// Ends the process, destroys the worktree and forgets the teammate.
+// Ends the process, forgets the teammate, and destroys its worktree once the
+// process is gone: a process that still writes would leave the worktree dirty.
 async function end($: EngineInterface, t: Teammate): Promise<void> {
-  t.work?.stop()
+  const stopped = t.work?.stop()
   team.delete(t.name)
+  await stopped
   if (t.worktree) await worktreeScript($, ['destroy', t.worktree])
 }
 
 async function startTeammate($: EngineInterface, call: Call) {
   if (call.agentId) return { deny: NO_NESTING }
+  if (call.subagent_type === 'fork') return { deny: NO_FORK }
   if (call.isolation && call.isolation !== 'worktree') return { deny: NO_ISOLATION }
-  const t: Teammate = { name: uniqueName(nameFrom(call)), sessionId: null, worktree: null, flags: flagsFrom(call), work: null }
+  const t: Teammate = { name: uniqueName(nameFrom(call)), sessionId: null, cwd: null, worktree: null, flags: flagsFrom(call), work: null }
   // The name is taken before anything waits, because the calls of one message
   // run together.
   team.set(t.name, t)
@@ -243,6 +269,13 @@ async function startTeammate($: EngineInterface, call: Call) {
       team.delete(t.name)
       return { deny: `Blocked: the teammate could not start: ${error instanceof Error ? error.message : String(error)}` }
     }
+    // The session can end while the worktree is made, and then nobody is left
+    // to stop a teammate that starts now.
+    if (team.get(t.name) !== t) {
+      await worktreeScript($, ['destroy', t.worktree]).catch(() => undefined)
+      return { deny: 'Blocked: the session ended before the teammate could start.' }
+    }
+    t.cwd = t.worktree
     brief = `${brief}\n\n${worktreeBrief(t.worktree)}`
   }
   launch($, t, `${brief}\n\n${CLOSING}`)
@@ -258,14 +291,30 @@ async function messageTeammate($: EngineInterface, t: Teammate, message: unknown
 }
 
 async function stopTeammate($: EngineInterface, t: Teammate) {
-  await end($, t)
-  return { result: { message: `Stopped teammate "${t.name}".`, task_id: t.name, task_type: 'teammate' } }
+  const kept = await end($, t).then(
+    () => '',
+    error => ` Its worktree could not be destroyed and stays at ${t.worktree}: ${error instanceof Error ? error.message : String(error)}`,
+  )
+  return { result: { message: `Stopped teammate "${t.name}".${kept}`, task_id: t.name, task_type: 'teammate' } }
+}
+
+// The gate. The mod acts in a session without a terminal, unless another
+// headless lead is above it. CLAUDE_LAB_LEAD names that lead by its pid: this
+// process sets it for everything it starts, and a teammate starts with it. So
+// a teammate, and a `claude -p` run that the lead starts from its shell, are
+// left alone, while this session finds its own pid again after a /clear.
+async function isLead($: EngineInterface, isInteractive: boolean): Promise<boolean> {
+  if (isInteractive) return false
+  const [above, own] = await Promise.all([$.env.get('CLAUDE_LAB_LEAD'), leadPid($)])
+  if (above !== undefined && above !== own) return false
+  await $.env.set('CLAUDE_LAB_LEAD', own)
+  return true
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    if (!e.isInteractive && !(await $.env.get('CLAUDE_LAB_TEAMMATE'))) {
+    if (await isLead($, e.isInteractive)) {
       dispatch = await $.fs.read(`${labOf($.plugin.root)}/dispatch-headless.md`)
       // A lead that ended without its session.end hook left worktrees behind.
       void $.process.run(['/bin/bash', `${labOf($.plugin.root)}/team-worktree.sh`, 'sweep', e.cwd]).catch(() => undefined)
@@ -282,6 +331,14 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Agent' }, ($, e, next) => (dispatch === null ? next(e) : startTeammate($, e as Call))).catch(
     ($, e, next) => (next.called ? next(e) : { deny: `Blocked: the headless-teammates mod could not start this agent: ${next.error.message ?? next.error.kind}` }),
   )
+
+  on('prompt.submit', async ($, e, next) => {
+    if (dispatch === null || unsent.length === 0) return next(e)
+    const waiting = unsent.splice(0)
+    const entered = await next({ ...e, context: [...(e.context ?? []), ...waiting] })
+    if (entered.drop !== undefined) unsent.unshift(...waiting)
+    return entered
+  })
 
   on('tool.call', { tool: 'Workflow' }, ($, e, next) => (dispatch === null ? next(e) : { deny: NO_WORKFLOW }))
 

@@ -8,7 +8,19 @@ const done = (result: string, sessionId = 'session-1') => JSON.stringify([{ type
 // One process the engine starts for a teammate: what it prints and how it
 // ends. `hold` keeps it running until the test lets it end.
 type Process = { stdout?: string; stderr?: string; code?: number; hold?: Promise<void>; fail?: string }
-type Options = { isTeammate?: boolean; mode?: string; processes?: Process[]; worktreeFails?: boolean }
+// `above` is the pid of a headless lead above this session, as its environment
+// names it; this session's own pid is 4242. `drops` is how many prompts the
+// engine drops first, as it does while a Stop stands. `making` holds the
+// worktree script's `create` until the test lets go.
+type Options = {
+  above?: string
+  mode?: string
+  processes?: Process[]
+  worktreeFails?: boolean
+  destroyFails?: boolean
+  drops?: number
+  making?: Promise<void>
+}
 
 // Stands in for the engine beneath the mod, and records what the mod asked of it.
 const engine = (on: On, options: Options = {}) => {
@@ -19,7 +31,10 @@ const engine = (on: On, options: Options = {}) => {
     passed: [] as string[],
     texts: [] as string[],
     waiting: [] as ((text: string) => void)[],
+    contexts: [] as (readonly string[])[],
+    cwd: '/repo',
   }
+  let drops = options.drops ?? 0
   const processes = [...(options.processes ?? [])]
   const env: Record<string, string | undefined> = {
     HOME: '/home/me',
@@ -28,26 +43,32 @@ const engine = (on: On, options: Options = {}) => {
     LANG: 'en_US.UTF-8',
     TMPDIR: '/tmp/me/',
     PATH: '/usr/bin:/bin',
-    CLAUDE_LAB_TEAMMATE: options.isTeammate ? 'count-lines' : undefined,
+    CLAUDE_LAB_LEAD: options.above,
   }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('env.get', (_, e) => ({ value: env[e.name] }))
-  on('session.cwd', () => ({ value: '/repo' }))
+  on('env.set', (_, e) => {
+    env[e.name] = e.value
+    return { value: {} }
+  })
+  on('session.cwd', () => ({ value: seen.cwd }))
   on('session.model', () => ({ value: 'claude-lead-model' }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: '4242' } }))
   on('state.get', () => ({ value: { value: options.mode, version: 1 } }))
   on('fs.read', () => ({ value: 'DISPATCH' }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     const [, ...script] = e.argv
+    if (script[1] === 'create') await options.making
     if (e.argv[0] === '/bin/ps') return { value: { exitCode: 0, stdout: '/opt/claude\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     seen.scripts.push(script.map((word, i) => (i === 0 ? word.replace(/^.*\//, '') : word)))
     const isCreate = script[1] === 'create'
+    const fails = (isCreate && options.worktreeFails) || (script[1] === 'destroy' && options.destroyFails)
     return {
       value: {
-        exitCode: isCreate && options.worktreeFails ? 1 : 0,
+        exitCode: fails ? 1 : 0,
         stdout: isCreate ? `${WORKTREES}/${script[3]}.x1\n` : '',
-        stderr: isCreate && options.worktreeFails ? 'not a git repository' : '',
+        stderr: fails ? (isCreate ? 'not a git repository' : 'the worktree has changes') : '',
         isStdoutTruncated: false,
         isStderrTruncated: false,
       },
@@ -68,6 +89,11 @@ const engine = (on: On, options: Options = {}) => {
     return { value: { code: run.code ?? 0, signal: null } }
   })
   on('prompt.submit', (_, e) => {
+    if (drops > 0) {
+      drops -= 1
+      return { drop: 'a Stop stands' }
+    }
+    seen.contexts.push(e.context ?? [])
     const waiter = seen.waiting.shift()
     if (waiter) waiter(e.text)
     else seen.texts.push(e.text)
@@ -89,7 +115,7 @@ const engine = (on: On, options: Options = {}) => {
   const spawned = async (count = 1) => {
     while (seen.spawns.length < count) await new Promise(resolve => setTimeout(resolve, 1))
   }
-  return { seen, submitted, spawned }
+  return { seen, submitted, spawned, env }
 }
 
 const start = ($: Engine, isInteractive = false) =>
@@ -118,7 +144,7 @@ test('a call starts one process with the right arguments and answers at once', a
     'TMPDIR=/tmp/me/',
     'PATH=/usr/bin:/bin',
     'ANTHROPIC_MODEL=claude-lead-model',
-    'CLAUDE_LAB_TEAMMATE=count-lines',
+    'CLAUDE_LAB_LEAD=4242',
     '/opt/claude',
     '-p',
     '--output-format',
@@ -135,9 +161,10 @@ test('a call starts one process with the right arguments and answers at once', a
     '/mods/teammates-only',
     '--disallowedTools',
     'Workflow',
+    'Agent',
   ])
   expect(request?.input).toMatch(/^count lines in README\.md\n\nEnd with your result as your final answer\./)
-  expect(request?.cwd).toBeUndefined()
+  expect(request?.cwd).toBe('/repo')
   finish()
   await submitted()
 })
@@ -184,6 +211,20 @@ test('the report is submitted whole when the process ends', async ($, on) => {
   expect(await submitted()).toBe(`Teammate "count-lines" finished. Its report, in full:\n\n${REPORT}`)
 })
 
+test('a report that the lead drops rides along with the next prompt that enters', async ($, on) => {
+  const { seen, spawned } = engine(on, { drops: 1, processes: [{ stdout: done(REPORT) }] })
+  await start($)
+  await $.tool.call(dispatchCall)
+  await spawned()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(seen.texts).toEqual([])
+  await $.prompt.submit({ text: 'what did it find?', wait: true, origin: { kind: 'sdk' } })
+  expect(seen.texts).toEqual(['what did it find?'])
+  expect(seen.contexts).toEqual([[`Teammate "count-lines" finished. Its report, in full:\n\n${REPORT}`]])
+  await $.prompt.submit({ text: 'and now?', wait: true, origin: { kind: 'sdk' } })
+  expect(seen.contexts[1]).toEqual([])
+})
+
 test('a failed run is reported as failed, with what it printed', async ($, on) => {
   const { submitted } = engine(on, {
     processes: [
@@ -218,6 +259,32 @@ test('a worktree call makes a worktree, runs in it, and destroys it when the tea
   expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
 })
 
+test('a stop whose worktree cannot be destroyed still stops, and says where the worktree stays', async ($, on) => {
+  const { submitted } = engine(on, { destroyFails: true })
+  await start($)
+  await $.tool.call({ ...dispatchCall, isolation: 'worktree' })
+  await submitted()
+  const stopped = await $.tool.call({ tool: 'TaskStop', task_id: 'count-lines' })
+  expect(stopped.result).toMatchObject({
+    task_id: 'count-lines',
+    message: `Stopped teammate "count-lines". Its worktree could not be destroyed and stays at ${WORKTREES}/count-lines.x1: the worktree has changes`,
+  })
+})
+
+test('a session that ends while a worktree is made starts no process and destroys the worktree', async ($, on) => {
+  let made = () => {}
+  const { seen } = engine(on, { making: new Promise<void>(resolve => (made = resolve)) })
+  await start($)
+  const call = $.tool.call({ ...dispatchCall, isolation: 'worktree' })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await $.session.end({ reason: 'other', sessionId: 'lead', resume: { id: 'lead' } })
+  made()
+  expect((await call).deny).toMatch(/session ended/)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(seen.spawns).toEqual([])
+  expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
+})
+
 test('a worktree is destroyed when the session ends', async ($, on) => {
   const { seen, submitted } = engine(on)
   await start($)
@@ -241,6 +308,17 @@ test('a message to an idle teammate resumes its session', async ($, on) => {
   expect(argv.slice(argv.indexOf('--resume'), argv.indexOf('--resume') + 2)).toEqual(['--resume', 'session-9'])
   expect(argv).toContain('sonnet')
   expect(seen.spawns[1]?.input).toBe('now count words')
+})
+
+test('a follow-up runs where the first run did, wherever the lead is by then', async ($, on) => {
+  const { seen, submitted } = engine(on)
+  await start($)
+  await $.tool.call(dispatchCall)
+  await submitted()
+  seen.cwd = '/repo/.claude/worktrees/elsewhere'
+  await $.tool.call({ tool: 'SendMessage', to: 'count-lines', message: 'and the tests?' })
+  await submitted()
+  expect(seen.spawns.map(request => request.cwd)).toEqual(['/repo', '/repo'])
 })
 
 test('a message to a working teammate is refused and starts nothing', async ($, on) => {
@@ -329,6 +407,28 @@ test('Workflow and an Agent call from inside an agent are refused', async ($, on
   expect(seen.passed).toEqual([])
 })
 
+test('a fork is refused', async ($, on) => {
+  const { seen } = engine(on)
+  await start($)
+  const fork = await $.tool.call({ ...dispatchCall, subagent_type: 'fork' })
+  expect(fork.deny).toMatch(/a fork would run on the 5-minute prompt cache/)
+  expect(seen.spawns).toEqual([])
+})
+
+test('the lead names itself in the environment of what it starts', async ($, on) => {
+  const first = engine(on)
+  await start($)
+  expect(first.env.CLAUDE_LAB_LEAD).toBe('4242')
+})
+
+test('a session that finds its own pid as the lead still acts, as after a reload of the mod', async ($, on) => {
+  const { submitted } = engine(on, { above: '4242' })
+  await start($)
+  const answer = await $.tool.call(dispatchCall)
+  expect(answer.result).toMatchObject({ status: 'async_launched' })
+  await submitted()
+})
+
 test('an isolation other than a worktree is refused', async ($, on) => {
   const { seen } = engine(on)
   await start($)
@@ -366,7 +466,7 @@ test('an interactive session passes every event on unchanged', async ($, on) => 
 })
 
 test("a session inside a teammate passes every event on unchanged", async ($, on) => {
-  const { seen } = engine(on, { isTeammate: true })
+  const { seen } = engine(on, { above: '999' })
   await start($)
   const agent = await $.tool.call(dispatchCall)
   const composed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] })
