@@ -560,6 +560,20 @@ test('a message to a working teammate is written to its inbox, and starts no sec
   expect(await submitted()).toBe('Teammate "count-lines" finished. Its report, in full:\n\nused the other file')
 })
 
+test('a message and a stop that give the description for the name reach the teammate', async ($, on) => {
+  const { seen, spawned } = engine(on, { processes: [{ stdout: [] }] })
+  await start($)
+  await $.tool.call({ ...dispatchCall, description: 'Count the lines' })
+  await spawned()
+  const sent = await $.tool.call({ tool: 'SendMessage', to: 'Count the lines', message: 'use the other file' })
+  expect(sent.result).toMatchObject({ success: true, message: expect.stringContaining('Sent to "count-lines".') })
+  expect(inboxOf(seen)).toHaveLength(2)
+  const stopped = await $.tool.call({ tool: 'TaskStop', task_id: 'Count the lines' })
+  expect(stopped.result).toMatchObject({ task_id: 'count-lines' })
+  expect(seen.killed).toBe(1)
+  expect(seen.passed).toEqual([])
+})
+
 test('a message that enters during a tool call is answered in the turn that follows the brief', async ($, on) => {
   const { seen, submitted, spawned } = engine(on, { processes: [{ stdout: [replay('the brief')] }] })
   await start($)

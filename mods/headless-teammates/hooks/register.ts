@@ -97,10 +97,20 @@ const TAIL = 2000
 const STOP_WORDS = new Set(['a', 'an', 'and', 'the', 'of', 'for', 'in', 'on', 'to', 'with'])
 
 // The first three words of the description, as guard-agent.sh names a teammate.
+function slugOf(text: string): string {
+  const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+  return words.filter(word => !STOP_WORDS.has(word)).slice(0, 3).join('-').slice(0, 24).replace(/-+$/, '')
+}
+
 function nameFrom(call: Call): string {
-  const words = (call.description || call.subagent_type || '').toLowerCase().match(/[a-z0-9]+/g) ?? []
-  const slug = words.filter(word => !STOP_WORDS.has(word)).slice(0, 3).join('-').slice(0, 24).replace(/-+$/, '')
-  return slug || 'agent'
+  return slugOf(call.description || call.subagent_type || '') || 'agent'
+}
+
+// The working teammate that a call names. The model sometimes gives the
+// description of the Agent call for the name, so the words are read as a name
+// is made from them.
+function teammateNamed(given: unknown): Teammate | undefined {
+  return typeof given === 'string' ? (team.get(given) ?? team.get(slugOf(given))) : undefined
 }
 
 function uniqueName(base: string): string {
@@ -479,12 +489,12 @@ export const register: Register = on => {
 
   // tool.run, as for Agent: a message is written once the call is allowed.
   on('tool.run', { tool: 'SendMessage' }, ($, e, next) => {
-    const t = typeof e.to === 'string' ? team.get(e.to) : undefined
+    const t = teammateNamed(e.to)
     return dispatch === null || !t ? next(e) : sendMessage($, t, e.message)
   })
 
   on('tool.call', { tool: 'TaskStop' }, ($, e, next) => {
-    const t = team.get(e.task_id ?? e.shell_id ?? '')
+    const t = teammateNamed(e.task_id ?? e.shell_id)
     return dispatch === null || !t ? next(e) : stopTeammate($, t)
   })
 
