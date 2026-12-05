@@ -126,6 +126,32 @@ An independent review of the first version found these gaps, and each has a test
 
 A later review found one more gap, and it has a test too. A call that the person interrupted while its worktree was made still started a teammate. The engine goes on without a hook whose call was interrupted, but the hook runs on, and the lead never got the teammate's name. So the lead could not stop the teammate or expect its report. In the test, the teammate ran to its end, and its report arrived as a new turn. Once the worktree exists, the mod now checks whether the call was interrupted. If it was, the mod starts no process and destroys the worktree.
 
+## A message reaches a working headless teammate through its stdin
+
+The first version refused a `SendMessage` to a working headless teammate. The lead could only stop the teammate and start a new one, and the teammate's context was lost.
+
+A headless session reads messages from its stdin while a turn runs. These runs used `--input-format stream-json` on Claude Code 2.1.334. In 3 of 3 runs, a message that was written during a 12-second Bash call entered the conversation 0.01 seconds after that call's result, and the teammate acted on it at its next step. In 2 of 2 runs, a message that was written while the teammate only wrote text waited for the end of the turn and then started a second turn. A message interrupts nothing.
+
+The mod cannot write to a process that it has started. `$.process.spawn` writes its input once and closes it. `$.process.open` keeps the input open, and it worked on 2.1.337, but the 2.1.334 that the desktop app bundles answered "$.process.open is not a function". So the teammate's stdin is a file, the inbox. A shell pipes `tail -f` of the inbox into the process, and the mod appends one line to the inbox for each message. In a probe on 2.1.334, a line reached the child 0.01 seconds after the write. The shell line names `tail` and `pkill` by their full paths. With a bare `tail`, a shim on the `PATH` ran in its place, `pkill -x tail` missed it, and the shell did not end after the child ended.
+
+With its stdin open, the process stays after its turn: in one run it was idle for 25 seconds. So the mod decides when a teammate has reported, and ends the process then. With `--replay-user-messages`, the process prints a line at the moment a message enters the conversation, one for each of the 10 messages in 5 runs. A teammate has reported when a turn has ended and every line that was written to its inbox has entered. The mod counts a message before it writes the line. Otherwise a result that arrives during the write is taken for the report, and the lead is told that a lost message was sent.
+
+The report holds the result of every turn. In the 2 runs where the message waited, the second result answered only the message.
+
+The mod answers `SendMessage` in a `tool.run` hook, as it answers `Agent`. The answer has the shape of the tool's own result, `{ success, message }`, which was read from a real call on 2.1.334.
+
+Three runs in the app's mode on 2.1.334, with a Haiku lead, checked the whole path:
+
+- The lead sent a message 1.8 seconds after it started a teammate, which was in a 15-second `sleep`. The teammate ran the command from the message before its next step, and the report listed that command's output first. A message after the report got the engine's own answer, "No agent named 'slow-steps' is reachable".
+- The lead sent a message while a teammate wrote an essay. The report of 2,192 characters held the essay and then the answer to the message.
+- `TaskStop` on a working teammate left no process and no inbox.
+
+In a fourth run, the person asked the lead to pass a fact on to the teammate and named no tool. The lead addressed the teammate by the description of its call, `slow steps`, and the engine answered that nobody has that name. So the mod reads a name that it does not know the way it makes a name from a description, for `SendMessage` and for `TaskStop`. In the next run, the same message reached `slow-steps`, and the report listed the command's output.
+
+After each run, no inbox and no `tail` process was left. The transcript of each of the 3 teammates that the mod ended after a report was complete: it had the usage of the last answer, which the usage report reads.
+
+One case was not measured: a hook in the teammate's session that drops a message. The mod would wait for a line that never enters, and the lead would have to stop the teammate.
+
 ## A guard blocks `tmux kill-*` on the layout's own server
 
 A teammate ran a bare `tmux kill-server` during a test and closed the whole layout. `guard-tmux.sh` blocks a `tmux kill-*` command that has no `-L` or `-S`.

@@ -8,7 +8,8 @@ and without asking.
 An Agent call returns at once, and the teammate works in the background. Its
 report arrives later as a new turn, whole, when the teammate finishes. The
 Agent tool has no `name` parameter here: a teammate's name is made from the
-call's description, and the call's result gives it. Use that name for TaskStop.
+call's description, and the call's result gives it. Use that name for
+SendMessage and TaskStop.
 
 ## A skill's own rules win
 
@@ -39,7 +40,8 @@ Keep the work in this session only when:
 - Send every dispatch in one message so the teammates start together.
 - Before the calls, tell the user in one line which teammate has which piece.
 - Describe each piece in the call's `description` in two to four lowercase
-  words, such as `api tests`. The teammate's name is made from it.
+  words, such as `api tests`. The teammate's name is made from it, here
+  `api-tests`.
 - Give each teammate a complete brief: the goal, the files or area it owns, what
   done looks like, and what to report back. It sees none of this conversation.
 - Ask each teammate for the result only: no recap of the brief and no offers of
@@ -58,6 +60,11 @@ Keep the work in this session only when:
 - Do work that needs no report, or end your turn. Each report starts a new turn.
 - While you wait for more than one report, answer an arrival with one line, such
   as `api-tests reported; waiting on 1`.
+- To correct a working teammate, or to give it a fact that its brief lacks, use
+  SendMessage with its name and plain text. The teammate reads the message after
+  the tool call that it is running, or after its turn when it is only writing.
+  The message does not interrupt it, and it keeps the work it has done. Its
+  report then covers the message too.
 
 ## After the last report
 
@@ -67,10 +74,10 @@ result before you rely on it.
 
 ## When a teammate reports
 
-A teammate ends once its report reaches you, as a subagent does. SendMessage
-does not reach it, while it works or after. For follow-up work, start a new
-teammate and put what it needs from the report in its brief, such as the branch
-that holds the work.
+A teammate ends once its report reaches you, as a subagent does. After that,
+SendMessage does not reach it. For follow-up work, start a new teammate and put
+what it needs from the report in its brief, such as the branch that holds the
+work.
 
 To stop a teammate before it reports, use the TaskStop tool with its name.
 Every teammate ends when this session ends.
