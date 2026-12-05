@@ -4,8 +4,9 @@
 # - A working teammate has a slot. With more working teammates than slots, the
 #   last slot is the overview (team-overview.sh), and the teammates without a
 #   slot work in background windows.
-# - A teammate that finishes its turn is hidden, not stopped: its pane moves to a
-#   background window named after it, so it stays available for follow-ups.
+# - A teammate that finishes its turn leaves its slot at once: its pane moves to a
+#   background window named after it, where it waits for the lead to stop it
+#   (mods/teammate-report). A hidden teammate that works again gets a slot.
 # - Before the lead starts a teammate, one slot is freed for it. Claude Code
 #   makes the teammate by splitting a pane of the lead's window, and fails the
 #   Agent call when no pane can be split.

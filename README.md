@@ -8,8 +8,9 @@ This project is unofficial and is not affiliated with Anthropic. It is a beta. I
 
 - **Every agent is a teammate.** On a Claude subscription, an ordinary subagent keeps its prompt cache for 5 minutes. A main conversation keeps its prompt cache for 1 hour. In a lab session, each `Agent` call starts a teammate. A teammate is a separate Claude Code process, so it counts as a main conversation. A mod refuses every other agent, such as a workflow's agents or a `/fork`.
 - **A teammate's report arrives whole.** An `Agent` call returns at once, as in plain Claude Code, and the report arrives later as a message. Claude Code cuts that message at 4,000 characters. A lab session delivers the full report.
-- **Teammates work in tmux panes.** `claude-lab ui` opens a tmux layout with the lead session on the left. A finished teammate moves to a background tmux window. The teammate returns to the layout when it gets more work. The number of teammates has no cap. The lead's window has up to 9 slots for working teammates, and fewer when it is short. With more working teammates than slots, the last slot lists the others, which work in background windows.
-- **A teammate can work in its own git worktree.** An `Agent` call with `isolation: "worktree"` gets a worktree on its own branch. The worktree is destroyed when the teammate is stopped or the lead exits. Work that the teammate left uncommitted is first committed on its branch.
+- **A teammate ends when it reports.** The lab stops a teammate as soon as its report reaches the lead, as a subagent ends when it returns. For more work, Claude starts a new teammate. A teammate that waits for a background command or a scheduled wakeup stays, and so does one that you interrupt in its pane.
+- **Teammates work in tmux panes.** `claude-lab ui` opens a tmux layout with the lead session on the left. The number of teammates has no cap. The lead's window has up to 9 slots for working teammates, and fewer when it is short. With more working teammates than slots, the last slot lists the others, which work in background windows.
+- **A teammate can work in its own git worktree.** An `Agent` call with `isolation: "worktree"` gets a worktree on its own branch. The worktree is destroyed when the teammate ends or the lead exits. Work that the teammate left uncommitted is first committed on its branch.
 - **Claude splits work by default.** An addition to the system prompt tells Claude to give each independent piece of a request to its own teammate. A skill's own rules on agents win over that default.
 - **`/run-block` runs a suggested command.** The command lists the shell code blocks of the latest reply in a pane. You pick a block with a number key and confirm before the block runs.
 - **The status line gets a second row.** The row shows the session name, the cache lifetime, the pull request state, and the weekly usage.
@@ -39,7 +40,7 @@ Start the tmux layout:
 claude-lab ui
 ```
 
-The layout runs on its own tmux server, named `claude-lab`. To look at a hidden teammate, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm.
+The layout runs on its own tmux server, named `claude-lab`. To look at a teammate in a background window, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm.
 
 Start one lab session without the layout:
 
@@ -47,7 +48,7 @@ Start one lab session without the layout:
 claude-lab
 ```
 
-The launcher passes any other arguments to `claude`. Outside tmux, Claude Code opens the teammates in a separate tmux session named `claude-swarm`. Only `claude-lab ui` hides a finished teammate and brings it back.
+The launcher passes any other arguments to `claude`. Outside tmux, Claude Code opens the teammates in a separate tmux session named `claude-swarm`. Only `claude-lab ui` gives teammates slots beside the lead.
 
 ## Use in the Claude desktop app
 
@@ -108,7 +109,7 @@ A record has figures, agent names and the project folder's path. It has no promp
 | `guard-agent.sh` | A `PreToolUse` hook. It gives an unnamed `Agent` call a name, so the call starts a teammate. It makes the worktree for a call that asks for one. It refuses an `Agent` call from a teammate, and it refuses workflows. |
 | `team-report.sh` | Hooks that keep each teammate's final answer for the `teammate-report` mod. |
 | `mods/teammates-only` | A mod. It refuses every agent that is not a teammate, in the lead and in each teammate. |
-| `mods/teammate-report` | A mod. It replaces an idle notification that cut a teammate's report with the full report. |
+| `mods/teammate-report` | A mod. It replaces an idle notification that cut a teammate's report with the full report, and then stops the teammate. |
 | `team-panes.sh` | Hooks that give each working teammate a slot beside the lead, hide a finished teammate's pane, and close the layout when the lead exits. |
 | `team-overview.sh` | The pane in the last slot when more teammates work than the window has slots. It lists the teammates without a pane. |
 | `team-worktree.sh` | Makes a teammate's worktree. As a `SessionEnd` hook, it destroys the worktree of a teammate that ends and every worktree of a lead that ends. |
@@ -144,6 +145,7 @@ bash tests/usage.test.sh
 - A lab session turns off agent view, so `claude agents`, `--bg`, and `/background` do not work in it. With agent view on, the left arrow on an empty prompt moves the session out of its tmux pane.
 - Each report starts a new turn in the lead. With three teammates, the lead takes three short turns before its full reply.
 - A teammate cannot start agents of its own.
+- In the lead, Claude Code shows a working teammate as running, and its view of the teammate shows only the brief. The teammate's progress is in its own pane, and its report arrives in the lead's conversation.
 - A worktree isolates by instruction. The teammate is told to work only in its worktree, and nothing stops it from editing the lead's checkout. Any other kind of `isolation` is refused.
 - A teammate's branch stays after its worktree is destroyed, unless the lead's checkout already has all its commits. Delete the `lab/` branches that you no longer need.
 - A skill that runs in a forked subagent still uses the 5-minute cache. So do Claude Code's own helper requests, such as compaction.

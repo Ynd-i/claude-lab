@@ -46,11 +46,20 @@ The `Stop` hook keeps the final answer in every session, because the hook input 
 
 The replacement is plain text, because the notification cannot carry the report. A rewrite with the full report in the `result` field reached the lead cut at the same place. A rewrite with the report in a second field reached the lead without that field.
 
-## A finished teammate is hidden, not stopped
+## A teammate ends when its report arrives
 
-A stopped teammate loses its context and its cache. `team-panes.sh` moves the pane of a finished teammate to a background tmux window with `break-pane`. On the teammate's next tool call, `join-pane` brings the pane back. The teammates end when the lead exits.
+An earlier version kept a finished teammate for follow-up work and hid its pane in a background window. In real use, that failed in two ways:
 
-The hook compares the tmux server pid in `$TMUX` with the pid of the running server. Without that check, the exit hook of an old lead closed a new layout that reused the socket after a `kill-server`.
+- Skills are written for subagents, which end when they report. pstack starts a fresh agent for each round, so a kept teammate was not used again. It held a Claude Code process, a tmux window and its worktree until the lead exited. `dispatch.md` told the lead that a skill's rules on stopping win, but an Opus lead that ran pstack left two finished teammates alive for more than 10 minutes.
+- Claude Code 2.1.337 keeps a teammate in a pane as a task in the lead, and only an in-process teammate can mark that task idle. The lead's list showed each finished teammate as running, with a timer. The lead's view of the teammate showed the brief and a spinner, with no output.
+
+The `teammate-report` mod now calls `TaskStop` for the teammate after it delivers the report. The call runs on a timer, so the hook does not wait for the pane to close. In a lab session with a Haiku lead, the pane of a teammate closed within 2 seconds of its report. The lead's list showed the teammate as stopped and then removed it. A later `SendMessage` to the teammate failed at once with "no agent named 'firstline' is reachable".
+
+An idle notification does not show that a teammate is done. A teammate that started a background command and ended its turn to wait for it sent an idle notification with the `idleReason` "available", the same as a final report. The first version of the stop ended that teammate after 8 seconds, and its 40-second command ended with it. So the teammate decides: its `Stop` hook keeps an answer only when the hook input lists no `background_tasks` and no `session_crons`, and the mod stops a teammate only when it finds that answer published as a report. In a rerun, the teammate sent its note, stayed alive while the command ran, and closed within 2 seconds of its final report. Esc in a teammate's pane runs no `Stop` hook and sends no notification, so the teammate stays.
+
+The cost is the follow-up to a teammate with a warm cache. A follow-up now starts a new teammate, which builds its context again.
+
+`team-panes.sh` still moves the pane of a finished teammate to a background tmux window with `break-pane`, so a working teammate gets the slot without a wait for the stop.
 
 ## Dispatch is the default for independent pieces
 
@@ -75,6 +84,8 @@ Claude Code makes a teammate by splitting a pane of the lead's window. When no p
 The lead's window has slots: as many panes as fit with 3 rows each, the least that tmux can split again, and at most 9. `team-panes.sh` gives each working teammate a slot. With more working teammates than slots, the last slot is an overview that lists the others, and those work in background windows. Before the lead starts a teammate, the hook frees one slot for it. A slot that a finished teammate leaves goes to the oldest working teammate without one.
 
 In a window of 200 columns and 50 rows, 12 of 12 calls in one message started a teammate. Eight teammates had a slot, the overview was the ninth pane, and four teammates worked in background windows.
+
+The hook compares the tmux server pid in `$TMUX` with the pid of the running server. Without that check, the exit hook of an old lead closed a new layout that reused the socket after a `kill-server`.
 
 ## Without a terminal, an agent runs as a headless process
 
