@@ -55,9 +55,9 @@ An earlier version kept a finished teammate for follow-up work and hid its pane 
 
 The `teammate-report` mod now calls `TaskStop` for the teammate after it delivers the report. The call runs on a timer, so the hook does not wait for the pane to close. In a lab session with a Haiku lead, the pane of a teammate closed within 2 seconds of its report. The lead's list showed the teammate as stopped and then removed it. A later `SendMessage` to the teammate failed at once with "no agent named 'firstline' is reachable".
 
-The cost is the follow-up to a teammate with a warm cache. A follow-up now starts a new teammate, which builds its context again.
+An idle notification does not show that a teammate is done. A teammate that started a background command and ended its turn to wait for it sent an idle notification with the `idleReason` "available", the same as a final report. The first version of the stop ended that teammate after 8 seconds, and its 40-second command ended with it. So the teammate decides: its `Stop` hook keeps an answer only when the hook input lists no `background_tasks` and no `session_crons`, and the mod stops a teammate only when it finds that answer published as a report. In a rerun, the teammate sent its note, stayed alive while the command ran, and closed within 2 seconds of its final report. Esc in a teammate's pane runs no `Stop` hook and sends no notification, so the teammate stays.
 
-A notification with the `idleReason` "interrupted" does not stop the teammate, because the person works with it in its pane. In 2.1.337, Esc in the pane of a working teammate sent no notification, and the teammate stayed in its slot.
+The cost is the follow-up to a teammate with a warm cache. A follow-up now starts a new teammate, which builds its context again.
 
 `team-panes.sh` still moves the pane of a finished teammate to a background tmux window with `break-pane`, so a working teammate gets the slot without a wait for the stop.
 
