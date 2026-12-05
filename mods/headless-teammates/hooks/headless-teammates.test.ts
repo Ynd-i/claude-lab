@@ -3,6 +3,7 @@ import { type Engine, expect, test } from 'claude-code/testing'
 
 const REPORT = `${'row 0001 of a long report\n'.repeat(200)}END-OF-REPORT`
 const WORKTREES = '/repo/.claude/lab-worktrees/4242'
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const done = (result: string, sessionId = 'session-1') => JSON.stringify([{ type: 'system' }, { type: 'result', is_error: false, session_id: sessionId, result }])
 
 // One process the engine starts for a teammate: what it prints and how it
@@ -19,6 +20,7 @@ type Options = {
   processes?: Process[]
   worktreeFails?: boolean
   destroyFails?: boolean
+  usageFails?: boolean
   drops?: number
   making?: Promise<void>
   destroying?: Promise<void>
@@ -29,6 +31,7 @@ const engine = (on: On, options: Options = {}) => {
   const seen = {
     spawns: [] as ProcessSpawnRequest[],
     scripts: [] as string[][],
+    stdins: [] as (string | undefined)[], // the standard input of each call in scripts
     killed: 0,
     passed: [] as string[],
     texts: [] as string[],
@@ -54,6 +57,8 @@ const engine = (on: On, options: Options = {}) => {
     env[e.name] = e.value
     return { value: {} }
   })
+  on('session.id', () => ({ value: 'lead-session' }))
+  on('session.info', () => ({ value: { transcriptPath: '/home/me/.claude/projects/-repo/lead-session.jsonl' } }))
   on('session.cwd', () => ({ value: seen.cwd }))
   on('session.model', () => ({ value: 'claude-lead-model' }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: '4242' } }))
@@ -63,6 +68,8 @@ const engine = (on: On, options: Options = {}) => {
     const [, ...script] = e.argv
     if (e.argv[0] === '/bin/ps') return { value: { exitCode: 0, stdout: '/opt/claude\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     seen.scripts.push(script.map((word, i) => (i === 0 ? word.replace(/^.*\//, '') : word)))
+    seen.stdins.push(e.init?.stdin)
+    if (script[0]?.endsWith('/usage.sh') && options.usageFails) return { deny: 'no bash' }
     if (script[1] === 'create') await options.making
     if (script[1] === 'destroy') await options.destroying
     const isCreate = script[1] === 'create'
@@ -136,7 +143,7 @@ test('a call starts one process with the right arguments and answers at once', a
   expect(seen.spawns).toHaveLength(1)
   const [request] = seen.spawns
   // The lab's own folder is wherever the repository is checked out.
-  expect(request?.argv.map(word => word.replace(/^.*(?=\/mods\/teammates-only$)/, ''))).toEqual([
+  expect(request?.argv.map(word => word.replace(/^.*(?=\/mods\/teammates-only$)/, '').replace(UUID, '<session id>'))).toEqual([
     '/usr/bin/env',
     '-i',
     'HOME=/home/me',
@@ -152,6 +159,8 @@ test('a call starts one process with the right arguments and answers at once', a
     '-p',
     '--output-format',
     'json',
+    '--session-id',
+    '<session id>',
     '--model',
     'haiku',
     '--effort',
@@ -180,6 +189,37 @@ test('a settings PreToolUse hook that denies the call starts no teammate', async
   expect(answer).toMatchObject({ isError: true, text: expect.stringContaining('no agent may run on Fable') })
   await new Promise(resolve => setTimeout(resolve, 20))
   expect(seen.spawns).toHaveLength(0)
+})
+
+test('a teammate is noted for the usage report before its process starts, with the id its process gets', async ($, on) => {
+  const { seen, submitted, spawned } = engine(on)
+  await start($)
+  await $.tool.call(dispatchCall)
+  await spawned()
+  await submitted()
+  const noted = seen.scripts.filter(script => script[1] === '--teammate')
+  expect(noted).toHaveLength(1)
+  const argv = seen.spawns[0]?.argv ?? []
+  const id = argv[argv.indexOf('--session-id') + 1]
+  expect(id).toMatch(UUID)
+  expect(noted[0]).toEqual(['usage.sh', '--teammate', 'lead-session', id, 'count-lines'])
+})
+
+test('a teammate still starts and reports when the usage note cannot be written', async ($, on) => {
+  const { seen, submitted } = engine(on, { usageFails: true })
+  await start($)
+  await $.tool.call(dispatchCall)
+  expect(await submitted()).toMatch(/^Teammate "count-lines" finished\./)
+  expect(seen.spawns).toHaveLength(1)
+})
+
+test('the end of a session saves a usage record of the conversation that ends', async ($, on) => {
+  const { seen } = engine(on)
+  await start($)
+  await $.session.end({ reason: 'clear', sessionId: 'lead', resume: { id: 'lead' } })
+  const at = seen.scripts.findIndex(script => script[0] === 'usage.sh' && script[1] === '--hook')
+  expect(at).toBeGreaterThanOrEqual(0)
+  expect(JSON.parse(seen.stdins[at] ?? '')).toEqual({ hook_event_name: 'SessionEnd', transcript_path: '/home/me/.claude/projects/-repo/lead.jsonl' })
 })
 
 test('the teammate never runs looser than the lead, and runs as default when the mode is unknown', async ($, on) => {
@@ -519,6 +559,8 @@ test('an interactive session passes every event on unchanged', async ($, on) => 
   expect(seen.passed).toEqual(['Agent', 'Workflow'])
   expect(seen.spawns).toHaveLength(0)
   expect(composed.sections.map(section => section.id)).toEqual(['intro'])
+  await $.session.end({ reason: 'other', sessionId: 'lead', resume: { id: 'lead' } })
+  expect(seen.scripts).toEqual([])
 })
 
 test("a session inside a teammate passes every event on unchanged", async ($, on) => {
