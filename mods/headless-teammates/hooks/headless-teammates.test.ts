@@ -1,5 +1,5 @@
 import type { On, ProcessSpawnRequest } from 'claude-code'
-import { type Engine, expect, test } from 'claude-code/testing'
+import { type Engine, expect, type Plugin, test } from 'claude-code/testing'
 
 const REPORT = `${'row 0001 of a long report\n'.repeat(200)}END-OF-REPORT`
 const WORKTREES = '/repo/.claude/lab-worktrees/4242'
@@ -12,7 +12,7 @@ type Process = { stdout?: string; stderr?: string; code?: number; hold?: Promise
 // names it; this session's own pid is 4242. `drops` is how many prompts the
 // engine drops first, as it does while a Stop stands. `making` holds the
 // worktree script's `create` until the test lets go, and `destroying` its
-// `destroy`.
+// `destroy`. `interrupting` holds the interrupter until the person interrupts.
 type Options = {
   above?: string
   mode?: string
@@ -22,6 +22,7 @@ type Options = {
   drops?: number
   making?: Promise<void>
   destroying?: Promise<void>
+  interrupting?: Promise<void>
 }
 
 // Stands in for the engine beneath the mod, and records what the mod asked of it.
@@ -62,6 +63,10 @@ const engine = (on: On, options: Options = {}) => {
   on('process.run', async (_, e) => {
     const [, ...script] = e.argv
     if (e.argv[0] === '/bin/ps') return { value: { exitCode: 0, stdout: '/opt/claude\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === 'interrupt') {
+      await options.interrupting
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     seen.scripts.push(script.map((word, i) => (i === 0 ? word.replace(/^.*\//, '') : word)))
     if (script[1] === 'create') await options.making
     if (script[1] === 'destroy') await options.destroying
@@ -344,6 +349,38 @@ test('a session that ends while a worktree is made starts no process and destroy
   await $.session.end({ reason: 'other', sessionId: 'lead', resume: { id: 'lead' } })
   made()
   expect(await call).toMatchObject({ isError: true, text: expect.stringMatching(/session ended/) })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(seen.spawns).toEqual([])
+  expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
+})
+
+// Stands above the mod, as the engine does for a person who interrupts the
+// turn: once the test's `interrupting` lets go it settles the call itself, so
+// the dispatch beneath is abandoned and the mod's `next.signal` aborts.
+const interrupter = {
+  name: 'interrupter',
+  tier: 'prepend',
+  register(on) {
+    on('tool.run', { tool: 'Agent' }, ($, e, next) =>
+      Promise.race([next(e), $.process.run(['interrupt']).then(() => ({ deny: 'interrupted' }))]),
+    )
+  },
+} satisfies Plugin
+
+test('a call interrupted while its worktree is made starts no process and destroys the worktree', { plugins: [interrupter] }, async ($, on) => {
+  let made = () => {}
+  let interrupt = () => {}
+  const { seen } = engine(on, {
+    making: new Promise<void>(resolve => (made = resolve)),
+    interrupting: new Promise<void>(resolve => (interrupt = resolve)),
+  })
+  await start($)
+  const call = $.tool.call({ ...dispatchCall, isolation: 'worktree' })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  interrupt()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  made()
+  expect(await call).toMatchObject({ isError: true, text: expect.stringMatching(/interrupted/) })
   await new Promise(resolve => setTimeout(resolve, 20))
   expect(seen.spawns).toEqual([])
   expect(seen.scripts).toContainEqual(['team-worktree.sh', 'destroy', `${WORKTREES}/count-lines.x1`])
