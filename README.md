@@ -116,6 +116,7 @@ A record has figures, agent names and the project folder's path. It has no promp
 | `team-panes.sh` | Hooks that give each working teammate a slot beside the lead, hide a finished teammate's pane, and close the layout when the lead exits. |
 | `team-overview.sh` | The pane in the last slot when more teammates work than the window has slots. It lists the teammates without a pane. |
 | `team-worktree.sh` | Makes a teammate's worktree. As a `SessionEnd` hook, it destroys the worktree of a teammate that ends and every worktree of a lead that ends. |
+| `team-feed.sh` | Gives a headless teammate its stdin: a file that the `headless-teammates` mod appends each message to. It ends the teammate's input when the lead is gone. |
 | `guard-tmux.sh` | A `PreToolUse` hook. It blocks a `tmux kill-*` command that has no `-L` or `-S`, because that command would close the layout. |
 | `statusline.sh` | Prints your own status line and then the lab row. It also notes the subscription's meter for `usage.sh`. |
 | `usage.sh` | The `claude-lab usage` report and the saved record. It reads the transcripts of the lead and its teammates. It keeps a note of each headless teammate, because the transcript of one does not name its lead. |
@@ -138,6 +139,7 @@ claude plugin test mods/headless-teammates
 bash tests/team-report.test.sh
 bash tests/team-panes.test.sh
 bash tests/team-worktree.test.sh
+bash tests/team-feed.test.sh
 bash tests/usage.test.sh
 ```
 
@@ -158,7 +160,7 @@ bash tests/usage.test.sh
 - Automatic dispatch depends on the model following `dispatch.md`. The tests used Haiku.
 - A headless teammate cannot ask for permission. When the lead is in the default permission mode, a teammate's call that needs approval is refused. Use the accept-edits mode, auto mode, or the mode that skips permission prompts.
 - Nobody can watch a headless teammate work. A message does not interrupt it: the teammate reads the message only after the tool call that it is running.
-- A working headless teammate is lost when the lead's process ends, for example when the desktop app restarts. Its worktree is destroyed at the next session start in the same folder, and its branch stays. A session that the app starts in a worktree of its own keeps its teammates' worktrees inside that worktree.
+- A working headless teammate is lost when the lead's process ends, for example when the desktop app restarts. Its process ends after the turn that it is in. Its worktree is destroyed at the next session start in the same folder, and its branch stays. A session that the app starts in a worktree of its own keeps its teammates' worktrees inside that worktree.
 - Headless teammates suit a session that stays open. A `claude -p` run ends after its turn, before a report can arrive, so do not load the mod for one.
 - The desktop app's mode was tested with the `claude` 2.1.334 that the app bundles, started by hand with stream-json input and output. The steps in the app's own environment editor were not tested.
 
