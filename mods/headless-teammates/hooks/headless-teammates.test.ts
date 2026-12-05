@@ -172,6 +172,16 @@ test('a call starts one process with the right arguments and answers at once', a
   await submitted()
 })
 
+test('a settings PreToolUse hook that denies the call starts no teammate', async ($, on) => {
+  const { seen } = engine(on)
+  on('classic.PreToolUse', () => ({ deny: 'no agent may run on Fable' }))
+  await start($)
+  const answer = await $.tool.call({ ...dispatchCall, model: 'fable' })
+  expect(JSON.stringify(answer)).toContain('no agent may run on Fable')
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(seen.spawns).toHaveLength(0)
+})
+
 test('the teammate never runs looser than the lead, and runs as default when the mode is unknown', async ($, on) => {
   const { seen, submitted } = engine(on)
   await start($)
