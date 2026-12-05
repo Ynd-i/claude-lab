@@ -325,7 +325,9 @@ export const register: Register = on => {
     return { sections: [...composed.sections, { id: 'headless-teammates:dispatch', text: dispatch, scope: 'session' }] }
   })
 
-  on('tool.call', { tool: 'Agent' }, ($, e, next) => (dispatch === null ? next(e) : startTeammate($, e as Call))).catch(
+  // tool.run fires once the call is allowed, so settings PreToolUse hooks and
+  // permission rules decide before a teammate starts; tool.call answers ahead of them.
+  on('tool.run', { tool: 'Agent' }, ($, e, next) => (dispatch === null ? next(e) : startTeammate($, e as Call))).catch(
     ($, e, next) => (next.called ? next(e) : { deny: `Blocked: the headless-teammates mod could not start this agent: ${next.error.message ?? next.error.kind}` }),
   )
 
