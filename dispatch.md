@@ -67,7 +67,8 @@ result before you rely on it.
 ## When a teammate reports
 
 A teammate ends once its report reaches you, as a subagent does. Its pane
-closes, and SendMessage no longer reaches it. For follow-up work, start a new
+closes, and SendMessage no longer reaches it. A teammate that waits for a
+background command first sends a short note; it ends after its report. For follow-up work, start a new
 teammate and put what it needs from the report in its brief, such as the branch
 that holds the work.
 

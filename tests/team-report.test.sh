@@ -39,11 +39,21 @@ wait "$pid" 2>/dev/null
 check "the call keeps the result Claude Code gave it" test ! -s "$work/call.out"
 check "the lead's folder names its team" test "$(cat "$dir/$lead/team" 2>/dev/null)" = "$team"
 
-# One turn of the teammate: Stop receives the answer, then TeammateIdle.
-jq -n --arg s "$mate" --arg text "$answer" '{hook_event_name: "Stop", session_id: $s,
-  last_assistant_message: $text, transcript_path: "/dev/null"}' | "${hook[@]}"
-jq -n --arg s "$mate" --arg t "$team" '{hook_event_name: "TeammateIdle",
-  session_id: $s, teammate_name: "mate", team_name: $t}' | "${hook[@]}"
+# One turn of the teammate: Stop receives the answer, then TeammateIdle. $1 is
+# the Stop input's background work in flight.
+turn() {
+  jq -n --arg s "$mate" --arg text "$answer" --argjson work "$1" '{hook_event_name: "Stop",
+    session_id: $s, last_assistant_message: $text, transcript_path: "/dev/null"} + $work' |
+    "${hook[@]}"
+  jq -n --arg s "$mate" --arg t "$team" '{hook_event_name: "TeammateIdle",
+    session_id: $s, teammate_name: "mate", team_name: $t}' | "${hook[@]}"
+}
+
+turn '{"background_tasks": [{"id": "b1", "type": "shell", "status": "running", "description": "sleep 40"}], "session_crons": []}'
+check "a turn that waits for a background command publishes no report" test ! -e "$report"
+turn '{"background_tasks": [], "session_crons": [{"id": "c1"}]}'
+check "a turn that waits for a scheduled wakeup publishes no report" test ! -e "$report"
+turn '{"background_tasks": [], "session_crons": []}'
 check "the teammate's answer is published as it was written" \
   test "$(cat "$report" 2>/dev/null)" = "$answer"
 

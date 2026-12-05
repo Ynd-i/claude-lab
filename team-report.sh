@@ -3,7 +3,9 @@
 # idle notification, and Claude Code cuts the report in it at 4,000 characters.
 # The teammate-report mod sends the report kept here in place of a cut one.
 # - Stop receives the final answer and keeps it, in every session: a teammate's
-#   hook input does not say that it is one.
+#   hook input does not say that it is one. A turn that ends with background
+#   work or a scheduled wakeup still to come is not the last, and keeps nothing:
+#   the mod stops a teammate only when it finds a report.
 # - TeammateIdle fires only in a teammate and receives its name. It publishes
 #   the answer as <dir>/<name>@<team>.report.
 # - In the lead, PostToolUse on Agent records the team's name as
@@ -19,7 +21,12 @@ mkdir -p "$dir"
 
 case "$(field .hook_event_name)" in
   Stop)
-    printf '%s' "$(field .last_assistant_message)" >"$dir/$(field .session_id).answer"
+    answer="$dir/$(field .session_id).answer"
+    if [ "$(jq '[.background_tasks[]?, .session_crons[]?] | length' <<<"$input")" != 0 ]; then
+      rm -f "$answer"
+      exit 0
+    fi
+    printf '%s' "$(field .last_assistant_message)" >"$answer"
     ;;
   TeammateIdle)
     answer="$dir/$(field .session_id).answer"
