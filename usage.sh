@@ -13,6 +13,10 @@
 #   cache read, 5 for output.
 # - The meter is the subscription's 5-hour and 7-day usage, which statusline.sh
 #   notes while the session runs.
+# A headless teammate (the mod headless-teammates) has no team in its transcript.
+# The mod notes it with `--teammate <lead session> <teammate session> <name>`, in
+# <dir>/<lead session>/<teammate session>.headless, one file per teammate. This
+# script is the only writer and the only reader of those notes.
 # --save writes a record of the session that stands on its own: the report,
 # every request, the meter over time and the calls that failed. The lead's
 # SessionEnd hook (--hook) saves one for every lab session.
@@ -36,6 +40,10 @@ while [ $# -gt 0 ]; do
       ;;
     --save) mode=save ;;
     --hook) mode=hook ;;
+    --teammate)
+      (umask 077 && mkdir -p "$dir/$2" && printf '%s\n' "$4" >"$dir/$2/$3.headless")
+      exit 0
+      ;;
     -h | --help)
       sed -n '2,3p' "$0" | sed 's/^# //'
       exit 0
@@ -110,7 +118,25 @@ requests() {
          gap: (if $i == 0 then null else .at - $all[$i - 1].at end)}
       | .cold = ((.gap // 0) > 300 and .write5m + .write1h > .read)'
 }
-# "<agent> <transcript>" for the lead $1, its teammates and their side agents.
+# "<name> <transcript>" for each headless teammate of the lead $1, from the notes
+# that --teammate wrote. A teammate that worked in a git worktree has its
+# transcript in another project folder than the lead, so every project folder is
+# searched. A note with no transcript gives no line: that teammate was stopped
+# before its process existed. A lead that is resumed in a new process can give a
+# name again, and the report groups its rows by name, so a name that occurs
+# again gets a number: count-lines, count-lines.2.
+headless_members() {
+  local note name file
+  for note in "$dir/$(basename "$1" .jsonl)"/*.headless; do
+    [ -f "$note" ] || continue
+    file=$(ls "$projects"/*/"$(basename "$note" .headless).jsonl" 2>/dev/null | head -n 1)
+    read -r name <"$note"
+    [ -z "$file" ] || echo "${name:-teammate} $file"
+  done | awk '{ n = ++seen[$1]; if (n > 1) sub(/^[^ ]+/, $1 "." n); print }'
+}
+# "<agent> <transcript>" for the lead $1, its teammates and their side agents. A
+# pane teammate is found by the team in its transcript, and a headless teammate
+# by the notes of the lead.
 members() {
   local folder team file name side n
   folder=$(dirname "$1")
@@ -122,6 +148,7 @@ members() {
       name=$(head -n 40 "$file" | jq -r '.agentName // empty' 2>/dev/null | head -n 1)
       echo "${name:-teammate} $file"
     done
+    headless_members "$1"
   } | while read -r name file; do
     echo "$name $file"
     n=0
