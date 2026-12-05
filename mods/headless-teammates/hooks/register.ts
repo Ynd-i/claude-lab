@@ -343,7 +343,7 @@ async function run($: EngineInterface, t: Teammate, call: Call, brief: string): 
   if (t.ended === 'stopped') return
   // Waits for the end that reportIfDone asked for, as a stop waits for its own.
   if (t.ended === 'reported') await t.kill().catch(() => undefined)
-  text =(text + readLine(t, unfinished)).slice(-TAIL)
+  text = (text + readLine(t, unfinished)).slice(-TAIL)
   team.delete(t.name)
   const outcome = outcomeOf(t, err, text, finish)
   await removeInbox($, t)
