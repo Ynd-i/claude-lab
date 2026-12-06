@@ -1,17 +1,23 @@
-import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 // The Claude desktop app runs Claude Code with no terminal, so a lab session
 // there has no tmux teammates, and an ordinary subagent gets the 5-minute
 // prompt cache. A headless `claude -p` process is a main conversation, cached
 // for an hour on a subscription. This mod runs each Agent call of the main
 // conversation as one such process and owns its whole life: it answers the call
-// at once, submits the report whole as a new turn when the teammate reports, and
-// stops the process with TaskStop.
+// once the process has started, submits the report whole as a new turn when the
+// teammate reports, and stops the process with TaskStop.
+// The process runs as a background Bash task of the lead, started through
+// team-headless.sh. So the app lists the teammate under Background tasks, shows
+// what it prints, and can stop it, which a process that the mod starts itself
+// would not allow. The Agent answer names the task's output file, which the
+// lead can read to see progress.
 // SendMessage reaches a working teammate through its stdin. The process reads a
 // file that the mod appends to: team-feed.sh feeds `tail -f` of that file into it, so
 // the mod needs no pipe to a process it has started. The process prints one JSON
-// line per event, and the mod follows them to know when a message has entered
-// the conversation and when a turn has ended.
+// line per event. team-headless.sh copies each line to a stream file, and the
+// mod follows that file, to know when a message has entered the conversation and
+// when a turn has ended. The last line of the file says how the task ended.
 // A teammate ends when it reports, as a subagent does, and as a pane teammate
 // of the lab does: docs/decisions.md gives the reasons. It has reported when its
 // turn has ended and every line written to its stdin has entered.
@@ -23,6 +29,10 @@ import type { EngineInterface, ProcessSpawnResult, Register } from 'claude-code'
 // usage.sh the id and the name before the process starts, so that `claude-lab
 // usage` finds the teammate. When the lead's conversation ends, the mod gives
 // usage.sh the SessionEnd input that saves the usage record.
+// The engine tells the model when a background task ends by itself. The mod
+// tells the lead about that end itself, so it drops that notice. Of a task that
+// the person stops in the app, the engine tells the lead at its next turn, and
+// the mod says nothing.
 // See dispatch-headless.md for what the model is told.
 
 // The result of one turn of a teammate. A message that arrives while it only
@@ -34,12 +44,18 @@ type Answer = { text: string | null; isError: boolean }
 type Teammate = {
   name: string // unique in the session, and the agentId the model uses
   worktree: string | null // its git worktree, when the call asked for one
-  ended: 'stopped' | 'reported' | null // how it ended: a teammate that is stopped before its process exists starts none
+  ended: 'stopped' | 'reported' | null // how it ended: a teammate that is stopped before its task exists starts none
+  folder: string | null // its folder of team-headless.sh, holding the inbox and the stream; null until it exists
   inbox: string | null // the file its process reads as stdin; null until it exists
+  taskId: string | null // the engine's id of its background task; null until it exists
+  outputFile: string // where the engine writes what the task prints; empty until the task exists
+  status: string | null // how its task ended, as the last line of the stream says; null until then
+  labEnd: Promise<void> // settles when the follower has read that line
+  sawLabEnd: () => void
   unread: number // lines in the inbox that the process has not taken yet, the brief included
   isIdle: boolean // its turn has ended and no message has entered since
   answers: Answer[] // the result of each turn that has ended
-  kill: () => Promise<unknown> // ends its process, once that exists
+  kill: () => Promise<unknown> // ends its task, once the follower exists
 }
 
 type Call = {
@@ -58,6 +74,11 @@ const team = new Map<string, Teammate>()
 // of a teammate that has left `team` can still be on its way, and a TaskStop
 // that means it must not reach a later teammate.
 const named = new Set<string>()
+
+// The engine's id of every task whose end the mod tells the lead of itself. A
+// notice of the engine about one of them is dropped, also after its teammate has
+// left `team`.
+const taskIds = new Set<string>()
 
 // Reports that the lead did not take: it drops a prompt while a Stop stands.
 // They ride along with the next prompt that enters, but not with a slash
@@ -82,14 +103,16 @@ const NO_ISOLATION = 'Blocked: a teammate runs on this machine, so only isolatio
 const CLOSING =
   'End with your result as your final answer. It is delivered to the caller automatically, so do not also send it as a message.'
 
-// The inbox is made and written by one shell each. team-feed.sh gives it to the
+// The inbox is written by one shell for each line. team-feed.sh gives it to the
 // process as stdin. Full paths, because a shim can stand first on the user's PATH.
-const MAKE_INBOX = 'f=$(/usr/bin/mktemp "${TMPDIR:-/tmp}/claude-lab-inbox.XXXXXX") && /bin/cat > "$f" && printf %s "$f"'
 // A teammate that has ended has no inbox, and a late write must not make a new one.
 const APPEND = '[ -f "$0" ] && /bin/cat >> "$0"'
 
-// The most that is kept of what a process prints to stderr or as no JSON.
+// The most that is kept of what a process prints as no JSON.
 const TAIL = 2000
+
+// How long a stop waits for the last line of the stream.
+const END_WAIT_MS = 5000
 
 const STOP_WORDS = new Set(['a', 'an', 'and', 'the', 'of', 'for', 'in', 'on', 'to', 'with'])
 
@@ -108,6 +131,17 @@ function nameFrom(call: Call): string {
 // is made from them.
 function teammateNamed(given: unknown): Teammate | undefined {
   return typeof given === 'string' ? (team.get(given) ?? team.get(slugOf(given))) : undefined
+}
+
+// The working teammate whose background task has this engine id.
+function teammateOfTask(given: unknown): Teammate | undefined {
+  return typeof given === 'string' ? [...team.values()].find(t => t.taskId === given) : undefined
+}
+
+// The task that the text of an engine notice names, when the mod tells of its end itself.
+function ownTaskIn(text: string): string | undefined {
+  const id = /<task-id>([^<]*)<\/task-id>/.exec(text)?.[1]?.trim()
+  return id !== undefined && taskIds.has(id) ? id : undefined
 }
 
 function uniqueName(base: string): string {
@@ -132,6 +166,16 @@ function worktreeBrief(path: string): string {
 // The repository of this mod, two folders above it: mods/headless-teammates.
 function labOf(pluginRoot: string): string {
   return pluginRoot.slice(0, pluginRoot.lastIndexOf('/mods/'))
+}
+
+// A path in a command line for a shell, which may hold spaces or a quote.
+function quote(path: string): string {
+  return `'${path.replaceAll("'", `'\\''`)}'`
+}
+
+// The script that makes the folder of a teammate, runs its process, and removes the folder.
+function headlessScript($: EngineInterface): string {
+  return `${labOf($.plugin.root)}/team-headless.sh`
 }
 
 // The pid of the lead's claude process.
@@ -236,10 +280,10 @@ function userLine(text: string): string {
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`
 }
 
-// A file that the process reads as stdin, holding the brief as its first line.
-async function makeInbox($: EngineInterface, brief: string): Promise<string> {
-  const made = await $.process.run(['/bin/sh', '-c', MAKE_INBOX], { stdin: userLine(brief), timeoutMs: 5000 })
-  if (made.exitCode !== 0) throw new Error(made.stderr.trim() || `making the inbox failed (exit ${made.exitCode})`)
+// The folder of a teammate, holding an inbox with the brief as its first line.
+async function prepareFolder($: EngineInterface, cwd: string, lead: string, argv: readonly string[], brief: string): Promise<string> {
+  const made = await $.process.run(['/bin/bash', headlessScript($), 'prepare', cwd, lead, ...argv], { stdin: userLine(brief), timeoutMs: 5000 })
+  if (made.exitCode !== 0) throw new Error(made.stderr.trim() || `making the folder failed (exit ${made.exitCode})`)
   return made.stdout.trim()
 }
 
@@ -248,9 +292,9 @@ async function appendLine($: EngineInterface, inbox: string, line: string): Prom
   if (appended.exitCode !== 0) throw new Error(appended.stderr.trim() || `exit ${appended.exitCode}`)
 }
 
-// An inbox never outlives its teammate.
-async function removeInbox($: EngineInterface, t: Teammate): Promise<void> {
-  if (t.inbox) await $.process.run(['/bin/rm', '-f', t.inbox], { timeoutMs: 5000 }).catch(() => undefined)
+// A folder never outlives its teammate.
+async function discardFolder($: EngineInterface, t: Teammate): Promise<void> {
+  if (t.folder) await $.process.run(['/bin/bash', headlessScript($), 'discard', t.folder], { timeoutMs: 5000 }).catch(() => undefined)
 }
 
 // A teammate has reported when its turn has ended and every line written to its
@@ -268,7 +312,7 @@ function reportIfDone(t: Teammate): void {
 // to keep when the line is printed text and no JSON object.
 function readLine(t: Teammate, line: string): string {
   if (line.trim() === '') return ''
-  let event: { type?: unknown; isReplay?: unknown; is_error?: unknown; result?: unknown } | undefined
+  let event: { type?: unknown; isReplay?: unknown; is_error?: unknown; result?: unknown; status?: unknown } | undefined
   try {
     const parsed: unknown = JSON.parse(line)
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) event = parsed
@@ -281,22 +325,25 @@ function readLine(t: Teammate, line: string): string {
     t.answers.push({ text: typeof event.result === 'string' ? event.result : null, isError: event.is_error === true })
     t.isIdle = true
     reportIfDone(t)
+  } else if (event.type === 'lab_end') {
+    t.status = String(event.status)
+    t.sawLabEnd()
   }
   return ''
 }
 
 // What the lead is told. A teammate that reported has answered, and the mod
-// ended its process. A process that ended by itself before that has failed, and
-// what it printed says why.
-function outcomeOf(t: Teammate, err: string, text: string, finish: ProcessSpawnResult | Error) {
+// ended its task. A task that ended by itself before that has failed, and what
+// it printed says why.
+function outcomeOf(t: Teammate, text: string, failure: Error | null) {
   const answered = t.answers.flatMap(answer => (answer.text === null ? [] : [answer.text])).join('\n\n')
   if (t.ended === 'reported') {
     const last = t.answers.at(-1)
     if (last && !last.isError && last.text !== null) return { report: answered, why: '', printed: '' }
     return { report: null, why: last?.isError ? 'its turn ended in an error' : 'its turn ended with no text', printed: answered }
   }
-  const why = finish instanceof Error ? `could not run: ${finish.message}` : finish.code === null ? `ended by ${finish.signal}` : `exit ${finish.code}`
-  return { report: null, why, printed: answered || `${err}\n${text}`.trim().slice(-TAIL) }
+  const why = t.status !== null ? `exit ${t.status}` : `could not follow it: ${failure?.message ?? 'its stream ended before its task did'}`
+  return { report: null, why, printed: answered || text.trim().slice(-TAIL) }
 }
 
 // Destroys the teammate's worktree. team-worktree.sh first commits what the
@@ -310,32 +357,34 @@ async function removeWorktree($: EngineInterface, t: Teammate): Promise<string> 
   )
 }
 
-// Runs the teammate's process on its brief and follows what it prints until the
-// process ends. Then the teammate ends: it leaves `team`, its inbox and worktree
-// are removed, and what it reported is submitted. A teammate that was stopped
-// meanwhile has left `team` already, and says nothing.
-async function run($: EngineInterface, t: Teammate, call: Call, brief: string): Promise<void> {
-  const conversation = conversationsEnded
+// Stops the teammate's task. The engine ends the whole process tree but answers
+// before it is gone, and the script writes the last line of the stream once it
+// is. So this waits for the follower to read that line, for a while at most.
+async function endTask($: EngineInterface, t: Teammate): Promise<void> {
+  if (t.taskId !== null && t.status === null) await $.tool.call({ tool: 'TaskStop', task_id: t.taskId }).catch(() => undefined)
+  const waiting = new AbortController()
+  await Promise.race([t.labEnd, $.clock.sleep(END_WAIT_MS, { signal: waiting.signal }).catch(() => undefined)])
+  waiting.abort()
+}
+
+// Follows the stream of the teammate's task until its last line, and reads what
+// each line means. Text that is no JSON object is kept, and so is why the
+// follower failed, when it did. t.kill is set at once: it ends the task, and the
+// follower after it.
+async function follow($: EngineInterface, t: Teammate): Promise<{ text: string; failure: Error | null }> {
   let err = ''
   let text = ''
   let unfinished = ''
-  let finish: ProcessSpawnResult | Error
+  let failure: Error | null = null
   try {
-    const sessionId = crypto.randomUUID()
-    await usageScript($, ['--teammate', await $.session.id(), sessionId, t.name])
-    const argv = await argvOf($, call, sessionId)
-    const cwd = t.worktree ?? (await $.session.cwd())
-    const feed = ['/bin/bash', `${labOf($.plugin.root)}/team-feed.sh`]
-    // team-feed.sh ends the process when this lead is gone.
-    const lead = await leadPid($)
-    t.inbox = await makeInbox($, brief)
-    if (t.ended) return removeInbox($, t)
-    const stream = $.process.spawn({ argv: [...feed, t.inbox, lead, ...argv], cwd })
-    t.kill = () => stream.return({ code: null, signal: 'SIGTERM' })
+    const stream = $.process.spawn({ argv: ['/usr/bin/tail', '-n', '+1', '-f', `${t.folder}/stream`] })
+    const ended = { code: null, signal: 'SIGTERM' } as const
+    let killing: Promise<void> | undefined
+    t.kill = () => (killing ??= endTask($, t).then(() => stream.return(ended)).then(() => undefined))
     for (;;) {
       const piece = await stream.next()
       if (piece.done) {
-        finish = piece.value
+        if (t.status === null) failure = new Error(err.trim() || 'its stream ended before its task did')
         break
       }
       if (piece.value.stream === 'stderr') {
@@ -346,46 +395,97 @@ async function run($: EngineInterface, t: Teammate, call: Call, brief: string): 
       const lines = (unfinished + piece.value.text).split('\n')
       unfinished = lines.pop() ?? ''
       for (const line of lines) text = (text + readLine(t, line)).slice(-TAIL)
+      if (t.status !== null) {
+        await stream.return(ended)
+        break
+      }
     }
   } catch (error) {
-    finish = error instanceof Error ? error : new Error(String(error))
+    failure = error instanceof Error ? error : new Error(String(error))
   }
-  if (t.ended === 'stopped') return
-  // Waits for the end that reportIfDone asked for, as a stop waits for its own.
-  if (t.ended === 'reported') await t.kill().catch(() => undefined)
   text = (text + readLine(t, unfinished)).slice(-TAIL)
+  return { text, failure }
+}
+
+// Follows the teammate's task until it ends. Then the teammate ends: it leaves
+// `team`, its folder and worktree are removed, and what it reported is
+// submitted. A teammate that was stopped meanwhile has left `team` already, and
+// says nothing.
+async function run($: EngineInterface, t: Teammate): Promise<void> {
+  const conversation = conversationsEnded
+  const { text, failure } = await follow($, t)
+  if (t.ended === 'stopped') return
   team.delete(t.name)
-  const outcome = outcomeOf(t, err, text, finish)
-  await removeInbox($, t)
+  // Waits for the end that reportIfDone asked for, as a stop waits for its own.
+  // A task that the follower lost is ended too.
+  if (t.ended === 'reported' || t.status === null) await t.kill().catch(() => undefined)
+  // The person stopped the task in the app, with no call of the mod. The mod
+  // says nothing then, so a notice of the engine about this task passes: it
+  // comes when another signal ended the task.
+  const isStoppedInApp = t.ended === null && t.status === 'stopped'
+  if (isStoppedInApp && t.taskId !== null) taskIds.delete(t.taskId)
+  const outcome = outcomeOf(t, text, failure)
+  await discardFolder($, t)
   // The worktree goes before the lead hears of the report, so the branch that
   // the report names has all the teammate's work by then.
   const kept = await removeWorktree($, t)
-  if (conversation !== conversationsEnded) return
+  // Claude Code tells the lead of that stop itself, at the lead's next turn.
+  if (isStoppedInApp || conversation !== conversationsEnded) return
   const told =
     outcome.report !== null
       ? `Teammate "${t.name}" finished.${kept} Its report, in full:\n\n${outcome.report}`
-      : `Teammate "${t.name}" failed (${outcome.why}).${kept}${outcome.printed ? ` What it printed:\n\n${outcome.printed}` : ''}`
+      : `Teammate "${t.name}" failed (${outcome.why}).${kept}${outcome.printed ? ` What it printed:\n\n${outcome.printed}` : ` Its output is in ${t.outputFile}.`}`
   // A dropped prompt resolves, and a lead that has ended rejects.
   const sent = await $.prompt.submit({ text: told }).catch(() => ({ drop: 'the session ended' }))
   if (sent.drop !== undefined && conversation === conversationsEnded) unsent.push(told)
 }
 
-// Stops the teammate: it leaves `team`, its process ends, and its inbox and
+// Stops the teammate: it leaves `team`, its task ends, and its folder and
 // worktree are removed once the process is gone, because a process that still
 // writes would leave the worktree dirty. The answer is removeWorktree's.
 async function end($: EngineInterface, t: Teammate): Promise<string> {
   team.delete(t.name)
   t.ended = 'stopped'
   await t.kill().catch(() => undefined)
-  await removeInbox($, t)
+  await discardFolder($, t)
   return removeWorktree($, t)
+}
+
+// Ends a teammate whose task started after it was stopped, after its session
+// ended, or after its call was interrupted. Whoever stopped it removed what
+// existed then: this removes the rest, once the task is gone.
+async function abandon($: EngineInterface, t: Teammate): Promise<void> {
+  team.delete(t.name)
+  t.ended = 'stopped'
+  const following = follow($, t)
+  await t.kill().catch(() => undefined)
+  await following
+  await discardFolder($, t)
+  await removeWorktree($, t)
 }
 
 async function startTeammate($: EngineInterface, call: Call, signal: AbortSignal) {
   if (call.agentId) return { deny: NO_NESTING }
   if (call.subagent_type === 'fork') return { deny: NO_FORK }
   if (call.isolation && call.isolation !== 'worktree') return { deny: NO_ISOLATION }
-  const t: Teammate = { name: uniqueName(nameFrom(call)), worktree: null, ended: null, inbox: null, unread: 1, isIdle: false, answers: [], kill: async () => {} }
+  let sawLabEnd = () => {}
+  const labEnd = new Promise<void>(resolve => (sawLabEnd = resolve))
+  const t: Teammate = {
+    name: uniqueName(nameFrom(call)),
+    worktree: null,
+    ended: null,
+    folder: null,
+    inbox: null,
+    taskId: null,
+    outputFile: '',
+    status: null,
+    labEnd,
+    sawLabEnd,
+    unread: 1,
+    isIdle: false,
+    answers: [],
+    kill: async () => {},
+  }
   // The name is taken, and the teammate is working, before anything waits: the
   // calls of one message run together.
   team.set(t.name, t)
@@ -408,9 +508,47 @@ async function startTeammate($: EngineInterface, call: Call, signal: AbortSignal
     }
     brief = `${brief}\n\n${worktreeBrief(t.worktree)}`
   }
-  void run($, t, call, `${brief}\n\n${CLOSING}`)
+  try {
+    const sessionId = crypto.randomUUID()
+    await usageScript($, ['--teammate', await $.session.id(), sessionId, t.name])
+    const argv = await argvOf($, call, sessionId)
+    const cwd = t.worktree ?? (await $.session.cwd())
+    // team-feed.sh ends the process when this lead is gone.
+    t.folder = await prepareFolder($, cwd, await leadPid($), argv, `${brief}\n\n${CLOSING}`)
+    t.inbox = `${t.folder}/inbox`
+    const started = await $.tool.call({
+      tool: 'Bash',
+      command: `/bin/bash ${quote(headlessScript($))} run ${quote(t.folder)}`,
+      run_in_background: true,
+      description: `teammate ${t.name}`,
+      // As a process that the mod starts itself runs. The teammate's own
+      // session has the sandbox that its settings give it.
+      dangerouslyDisableSandbox: true,
+    })
+    if (started.deny !== undefined) throw new Error(started.deny)
+    const { backgroundTaskId, backgroundOutputPath }: { backgroundTaskId?: string; backgroundOutputPath?: string } = started.result ?? {}
+    if (!backgroundTaskId) throw new Error(started.text || 'the Bash call started no background task')
+    t.taskId = backgroundTaskId
+    t.outputFile = backgroundOutputPath ?? ''
+    taskIds.add(backgroundTaskId)
+  } catch (error) {
+    team.delete(t.name)
+    await discardFolder($, t)
+    await removeWorktree($, t)
+    return { deny: `Blocked: the teammate could not start: ${error instanceof Error ? error.message : String(error)}` }
+  }
+  // As above, for what can happen while the task starts. A teammate that was
+  // stopped meanwhile has its task stopped again.
+  const isGone = team.get(t.name) !== t
+  if (isGone || signal.aborted) {
+    await abandon($, t)
+    return { deny: `Blocked: ${isGone ? 'the teammate was stopped or the session ended' : 'the call was interrupted'} before the teammate could start.` }
+  }
+  void run($, t)
   return {
-    result: { status: 'async_launched', agentId: t.name, description: call.description, prompt: call.prompt, outputFile: '', canContinueAgent: false },
+    result: { status: 'async_launched', agentId: t.name, description: call.description, prompt: call.prompt, outputFile: t.outputFile, canContinueAgent: false },
+    // The engine's text for this result does not name the output file.
+    context: t.outputFile ? [`Teammate "${t.name}" prints one line for each step to ${t.outputFile}. Read that file to see what it is doing.`] : [],
   }
 }
 
@@ -478,6 +616,18 @@ export const register: Register = on => {
   )
 
   on('prompt.submit', async ($, e, next) => {
+    const ended = dispatch !== null && e.origin?.kind === 'task-notification' ? ownTaskIn(e.text) : undefined
+    if (ended !== undefined) {
+      // The task has ended. A teammate that still waits for the last line of
+      // its stream gets none: its script ended without it. It leaves `team`,
+      // as before every stop, its follower is ended, and it is reported as failed.
+      const t = teammateOfTask(ended)
+      if (t) {
+        team.delete(t.name)
+        void t.kill().catch(() => undefined)
+      }
+      return { drop: 'the headless-teammates mod reports the end of this teammate itself' }
+    }
     if (dispatch === null || unsent.length === 0 || e.command) return next(e)
     const waiting = unsent.splice(0)
     const entered = await next({ ...e, context: [...(e.context ?? []), ...waiting] })
@@ -494,7 +644,8 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'TaskStop' }, ($, e, next) => {
-    const t = teammateNamed(e.task_id ?? e.shell_id)
+    const given = e.task_id ?? e.shell_id
+    const t = teammateNamed(given) ?? teammateOfTask(given)
     return dispatch === null || !t ? next(e) : stopTeammate($, t)
   })
 

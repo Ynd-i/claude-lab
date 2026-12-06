@@ -60,6 +60,9 @@ Keep the work in this session only when:
 - Do work that needs no report, or end your turn. Each report starts a new turn.
 - While you wait for more than one report, answer an arrival with one line, such
   as `api-tests reported; waiting on 1`.
+- To see what a working teammate is doing, read the output file that its call's
+  result names. It has one line for each step of the teammate. Read it when you
+  need to know, not to pass the time: the report arrives by itself.
 - To correct a working teammate, or to give it a fact that its brief lacks, use
   SendMessage with its name and plain text. The teammate reads the message after
   the tool call that it is running, or after its turn when it is only writing.
@@ -80,4 +83,7 @@ what it needs from the report in its brief, such as the branch that holds the
 work.
 
 To stop a teammate before it reports, use the TaskStop tool with its name.
+The user can stop a teammate too, in the list of background tasks. Claude Code
+then tells you at your next turn that its task was stopped. Do not start it
+again unless the user asks.
 Every teammate ends when this session ends.

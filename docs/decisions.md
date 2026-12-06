@@ -154,6 +154,54 @@ An independent check of the change found one loss against the first version. A l
 
 One case was not measured: a hook in the teammate's session that drops a message. The mod would wait for a line that never enters, and the lead would have to stop the teammate.
 
+## A headless teammate is a background task of the lead
+
+The first versions started a teammate's process with `$.process.spawn`. Claude Code kept no task for that process. The desktop app lists a session's background tasks, and the list had no teammate in it. The process printed JSON to the mod alone, so nobody could watch a teammate work. In one run in the app's mode, the lead's output had no task event from a teammate's start to its report. Every measurement in this section comes from Claude Code 2.1.337 with a Haiku lead. Two runs were repeated with the 2.1.335 that the desktop app bundles: a teammate reported, and a teammate in a worktree was stopped as the app stops it. With the 2.1.334 that it bundled before, a teammate reported too.
+
+A mod cannot make a task of its own, but it can start a background command. From a `tool.run` hook, `$.tool.call` of `Bash` with `run_in_background` answered at once with a task id and the path of the task's output file. The host got a `task_started` event and a `background_tasks_changed` event for a task of the type `local_bash`, under the call's description. The mod therefore starts each teammate's process as such a command, with the description `teammate <name>`.
+
+The command is `team-headless.sh run <folder>`, and nothing else. Settings hooks read a Bash command, and a guard that cannot parse a long command line refuses it. So the teammate's own command and its environment are in a file in the folder, with a NUL after each argument. An argument with a line break stays one argument, which keeps a line break in a call's `model` from adding a flag.
+
+The task's output is for a person. The process prints one JSON line for each event, and the script prints one line for each step: what the teammate says, each tool call, the first 200 characters of each tool result, each message that enters, and the end of each turn. The script keeps the JSON lines in the folder's `stream` file. The mod follows that file with `tail -f`, for the two facts that it needs: a message has entered, and a turn has ended. The rule for a report is unchanged.
+
+The mod ends a teammate with `TaskStop` on its task. Claude Code then sends SIGTERM to every process under the task. In one run, a teammate's `claude`, the `tail` of its inbox and a `python3` that it had started were all gone after a stop. `TaskStop` returns before they are gone: in one run, the command still ran when the call had returned. So the script writes a last line to the stream once no process of its command is left, and the mod waits for that line before it destroys the worktree. The script starts the command in a process group of its own, because a process whose parent has ended is no longer under the script, and the group still reaches it.
+
+The app's stop button stops the task the same way, and the mod gets no event for it. The runs sent the app's own request, `stop_task`, to the lead. The last line of the stream says that the task was stopped, and the mod then removes the folder and the worktree. In one run, a file that the teammate had not committed was on its branch after the stop. The mod tells the lead nothing, because Claude Code does: its notice, "was stopped by the user or by the app connected to this session", starts no turn and reaches the lead with its next one. The first version also sent the lead a failure, and the lead then took a turn only to read the output of a teammate that the person had just stopped.
+
+A stop that the mod asks for sends the lead no such notice: none came in 4 runs. A task whose process ends by itself makes Claude Code send the lead a notification, in 5 of 5 runs. The mod tells the lead of that failure itself, so it drops the notification. The host then gets the warning "Prompt dropped by a hook" with the mod's reason.
+
+A teammate that has reported therefore ends as a stopped task. The host gets the status `stopped` for it, and its output ends with `[killed]`. Ending the process with the exit code 0 would give the status `completed`, and also a notification for every teammate, which the mod would drop with one warning each.
+
+The `Agent` call now answers when the task has started, and the answer has the path of the task's output. Claude Code's text for that answer leaves the path out, so the mod attaches one line with it. In one run, the lead named the file in its reply.
+
+Runs in the app's mode checked the whole path:
+
+- A teammate counted the lines of a file. The host got the task `teammate count-lines`, the task's output showed the brief, the `wc` call, its result and the answer, and the report arrived as a new turn.
+- Two teammates of one message each got a task and a report.
+- A message that the lead sent while a teammate ran a 20-second command entered when the command had ended, and the task's output showed it.
+- `TaskStop` with the teammate's name answered "Stopped teammate", and nothing more reached the lead.
+- A teammate in a worktree committed a file. The report named the branch, and the worktree was gone after the run.
+- A teammate whose process was ended from outside was reported as failed with `exit 143` and the path of its output.
+- A teammate that worked for 153 seconds reported. A background command has no time limit, unlike a Bash call in the foreground, which ends after 2 minutes by default.
+
+After the runs, no folder and no process of a teammate was left, except where the test itself had ended `team-feed.sh` from outside: its `tail` then stayed.
+
+An independent review found these gaps, and each has a test now:
+
+- A script that ended before its command started wrote no last line. That happens without `jq`, or when the teammate's folder is gone. The mod dropped Claude Code's notification and waited for the line forever, so the lead heard nothing. The script now writes the last line at every end from its first step on. A notification for a teammate that still waits for the line now ends the wait, and the teammate is reported as failed.
+- The last line came while a process of the command could still write. The script first waited up to 4 seconds for the process group to end. In the next run, a stop from the app left the worktree: Claude Code kills a stopped task outright about 1.4 seconds after the signal, and the script was killed while it waited. The script now gives the group 0.6 seconds and then kills it. In 2 runs, a teammate that was stopped during a 100-second command left no process, and a file that it had not committed was on its branch.
+- The folders were in `/tmp`, where another user of the machine could make the parent folder first and put a command of their own in a teammate's folder. They are now in the user's own temporary folder where there is one, and `prepare` refuses a parent folder that it does not own.
+- The sweep of old folders removed the folder of a teammate that had worked for two days. It now leaves a folder whose command still runs.
+- A signal from another source than a stop made the mod say nothing, while it still dropped Claude Code's notification. The mod now lets that notification pass for a task that it says nothing about.
+- A teammate started inside the Bash sandbox of a lead that has one, where a process that the mod starts itself does not. The call now asks for no sandbox. In one run with a lead whose sandbox was on, a teammate reported.
+
+Two findings stay open. A `TaskStop` that another hook refuses leaves the process running, and the mod still removes the worktree after 5 seconds. A stop that arrives while a teammate starts makes its `Agent` call answer 5 seconds late.
+
+Two other designs were tried or weighed:
+
+- The notification could carry the report. In one run, a hook replaced the notification's text, and the lead read the new text. But a teammate's process never ends by itself after a report, because its stdin stays open for messages. The mod has to stop it, and a stopped task sends no notification.
+- A second task could only show the output, beside a process that the mod starts as before. The stop button would then stop the viewer and leave the teammate running.
+
 ## The lead is told when a teammate waits for approval
 
 When a teammate's call needs the person's approval, Claude Code draws the dialog in the lead's pane and tells the lead's model nothing. The `teammate-ask` mod tells it which teammate waits, for which call, and why. The lead cannot answer: Claude Code keeps that answer for the person. So the message tells the lead to say so to the user in one line, and to stop the teammate with `TaskStop` when the call should not run.
