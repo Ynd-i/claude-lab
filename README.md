@@ -109,6 +109,7 @@ A record has figures, agent names and the project folder's path. It has no promp
 | File | What it does |
 | --- | --- |
 | `bin/claude-lab` | Starts `claude` with the lab settings. With `ui`, it first creates the tmux layout. With `desktop`, it prints the line for the desktop app. |
+| `layout.tmux.conf` | Every option of the layout's tmux server. The launcher loads it into the new session. |
 | `dispatch.md` | The system prompt addition. It tells Claude when and how to dispatch teammates. |
 | `dispatch-headless.md` | The same rules for a session without panes. |
 | `guard-agent.sh` | A `PreToolUse` hook. It gives an unnamed `Agent` call a name, so the call starts a teammate. It makes the worktree for a call that asks for one. It refuses an `Agent` call from a teammate, and it refuses workflows. |
