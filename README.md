@@ -41,7 +41,7 @@ Start the tmux layout:
 claude-lab ui
 ```
 
-The layout runs on its own tmux server, named `claude-lab`.
+Each `claude-lab ui` starts its own layout on its own tmux server, named `claude-lab-<pid>`. Run it in several terminal tabs to work on several sessions side by side.
 
 The terminal tab shows the lead's state, the lead's name, and one dot for each teammate, as in `● fix-login ●●○`. The mark is `✳` while the lead waits for you and `●` while it works. The name is the one Claude Code gives the session, and it stays the lead's when a teammate pane has focus. Until the session has a name, the tab reads `claude-lab: <folder>`. A dot is `●` for a teammate that works and `○` for one that finished and waits to be stopped. With no teammates the tab has no dots.
 
