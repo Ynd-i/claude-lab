@@ -5,7 +5,9 @@ set -u
 lab="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 server="lab-test-$$"
 t=(tmux -L "$server")
-trap '"${t[@]}" kill-server 2>/dev/null' EXIT
+c=(tmux -L "$server-close")
+fifos=$(mktemp -d)
+trap '"${t[@]}" kill-server 2>/dev/null; "${c[@]}" kill-server 2>/dev/null; rm -rf "$fifos"' EXIT
 failed=0
 
 check() {
@@ -29,12 +31,10 @@ teammate() {
   "${t[@]}" select-pane -t "$pane" -T "$1"
   "${t[@]}" select-pane -t "$lead"
 }
-# The terminal's title as a client gets it, for the session in pane $1 (default
-# the lead). -u: without it tmux prints _ for the marks.
+# -u: without it tmux prints _ for the marks.
 title() {
   "${t[@]}" -u display-message -p -t "${1:-$lead}" "$("${t[@]}" show-options -gv set-titles-string)"
 }
-# The dots of the title: what follows the lead's mark and name "lead".
 dots() {
   local x
   x=$(title)
@@ -42,7 +42,6 @@ dots() {
   x=${x#"● lead"}
   echo "${x# }"
 }
-# How many times $2 shows in $1.
 count() { printf %s "$1" | grep -o "$2" | wc -l | tr -d ' '; }
 stop='{"hook_event_name": "Stop"}'
 agent_call='{"hook_event_name": "PreToolUse", "tool_name": "Agent"}'
@@ -52,8 +51,6 @@ lead=$("${t[@]}" new-session -d -s test -P -F '#{pane_id}' -x 120 -y 24 'sleep 3
 "${t[@]}" select-pane -t "$lead" -T lead
 "${t[@]}" set -g @lab_lead "$lead"
 "${t[@]}" source-file "$lab/layout.tmux.conf"
-# The launcher does the same: a new lead waits for the person.
-"${t[@]}" set -p -t "$lead" @lab_idle 1
 
 check "a new lead that waits shows its mark and name" test "$(title)" = "✳ lead"
 hook "$lead" "$tool_call"
@@ -116,13 +113,13 @@ check "a finished teammate that works again gets a slot" test "$(beside)" = "m12
 check "six finished teammates show ○ and six working ones show ●" \
   test "$(count "$(dots)" ●) $(count "$(dots)" ○)" = "6 6"
 
-# The layout ends with its last terminal. Last in the file, because it ends the
-# server. Control-mode clients read from fifos and need no terminal: closing the
-# write end of a fifo ends its client. The second client closes fd 8, or it
-# would hold the first fifo open.
-alive() { "${t[@]}" has-session -t test 2>/dev/null; }
+# Control-mode clients read from fifos and need no terminal: closing the write
+# end of a fifo ends its client. The second client closes fd 8, or it would hold
+# the first fifo open.
+"${c[@]}" new-session -d -s test 'sleep 300'
+"${c[@]}" source-file "$lab/layout.tmux.conf"
+alive() { "${c[@]}" has-session -t test 2>/dev/null; }
 gone() { ! alive; }
-# Waits up to 5 seconds for command $@ to succeed.
 within() {
   local i
   for i in $(seq 1 50); do
@@ -131,14 +128,12 @@ within() {
   done
   return 1
 }
-fifos=$(mktemp -d)
-trap '"${t[@]}" kill-server 2>/dev/null; rm -rf "$fifos"' EXIT
-clients() { [ "$("${t[@]}" list-clients 2>/dev/null | grep -c .)" = "$1" ]; }
+clients() { [ "$("${c[@]}" list-clients 2>/dev/null | grep -c .)" = "$1" ]; }
 check "the session lives before any terminal attaches" alive
 mkfifo "$fifos/a" "$fifos/b"
-"${t[@]}" -C attach -t test <"$fifos/a" >/dev/null 2>&1 &
+"${c[@]}" -C attach -t test <"$fifos/a" >/dev/null 2>&1 &
 exec 8>"$fifos/a"
-"${t[@]}" -C attach -t test <"$fifos/b" >/dev/null 2>&1 8>&- &
+"${c[@]}" -C attach -t test <"$fifos/b" >/dev/null 2>&1 8>&- &
 exec 9>"$fifos/b"
 check "two terminals attach" within clients 2
 exec 8>&-
