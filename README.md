@@ -41,7 +41,7 @@ Start the tmux layout:
 claude-lab ui
 ```
 
-The layout runs on its own tmux server, named `claude-lab`. The terminal tab shows the name Claude Code gives the session of the focused pane, and `claude-lab: <folder>` until the session has one. To look at a teammate in a background window, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm. Closing the terminal tab, or detaching the last client, also ends the layout: tmux ends its server, and the lead and its teammates end with it.
+The layout runs on its own tmux server, named `claude-lab`. The terminal tab shows the lead's state, the lead's name, and one dot for each teammate, as in `● fix-login ●●○`. The mark is `✳` while the lead waits for you and `●` while it works. The name is the one Claude Code gives the session, and it stays the lead's when a teammate pane has focus. Until the session has a name, the tab reads `claude-lab: <folder>`. A dot is `●` for a teammate that works and `○` for one that finished and waits to be stopped. With no teammates the tab has no dots. To look at a teammate in a background window, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm. Closing the terminal tab, or detaching the last client, also ends the layout: tmux ends its server, and the lead and its teammates end with it.
 
 Start one lab session without the layout:
 
@@ -161,6 +161,8 @@ bash tests/usage.test.sh
 - The place of a waiting dialog follows the permission mode. It was measured in the default mode and the accept-edits mode, where the dialog is in the lead's pane, and in the mode that skips permission prompts, where it is in the teammate's pane. Auto mode was not measured.
 - A teammate starts with the lead's permission mode. If the lead skips permission prompts, every teammate skips them too.
 - A lab session turns off agent view, so `claude agents`, `--bg`, and `/background` do not work in it. With agent view on, the left arrow on an empty prompt moves the session out of its tmux pane.
+- After you interrupt the lead with Esc, the tab keeps `●` until the next turn ends, because `Stop` does not run on an interrupt.
+- The tab's name relies on the `✳ ` that Claude Code puts before a session name. The layout removes that prefix and puts its own mark there. A different prefix would show beside the mark.
 - Each report starts a new turn in the lead. With three teammates, the lead takes three short turns before its full reply.
 - A teammate cannot start agents of its own.
 - In the lead, Claude Code shows a working teammate as running, and its view of the teammate shows only the brief. The teammate's progress is in its own pane, and its report arrives in the lead's conversation.

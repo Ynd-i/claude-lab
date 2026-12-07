@@ -34,6 +34,8 @@ if [ "${1:-}" = ui ]; then
     # and re-tiles with main-vertical when a hidden teammate comes back.
     "${tmux_lab[@]}" set -g @lab_lead "$lead"
     "${tmux_lab[@]}" source-file "$lab/layout.tmux.conf"
+    # A new lead waits for the person. team-panes.sh keeps this option current.
+    "${tmux_lab[@]}" set -p -t "$lead" @lab_idle 1
   fi
   exec "${tmux_lab[@]}" attach -t claude-lab
 fi
@@ -68,6 +70,7 @@ settings="$(jq -n --arg status "bash \"$lab/statusline.sh\"" \
       PostToolUse: [
         { matcher: "Agent|Task", hooks: $report }
       ],
+      UserPromptSubmit: [{ hooks: $team }],
       Stop: [{ hooks: ($team + $report) }],
       TeammateIdle: [{ hooks: ($team + $report) }],
       SessionEnd: [{ hooks: ([{ type: "command", command: $worktrees },

@@ -29,6 +29,22 @@ teammate() {
   "${t[@]}" select-pane -t "$pane" -T "$1"
   "${t[@]}" select-pane -t "$lead"
 }
+# The terminal's title as a client gets it, for the session in pane $1 (default
+# the lead). -u: without it tmux prints _ for the marks.
+title() {
+  "${t[@]}" -u display-message -p -t "${1:-$lead}" "$("${t[@]}" show-options -gv set-titles-string)"
+}
+# The dots of the title: what follows the lead's mark and name "lead".
+dots() {
+  local x
+  x=$(title)
+  x=${x#"✳ lead"}
+  x=${x#"● lead"}
+  echo "${x# }"
+}
+# How many times $2 shows in $1.
+count() { printf %s "$1" | grep -o "$2" | wc -l | tr -d ' '; }
+stop='{"hook_event_name": "Stop"}'
 agent_call='{"hook_event_name": "PreToolUse", "tool_name": "Agent"}'
 tool_call='{"hook_event_name": "PreToolUse", "tool_name": "Bash"}'
 
@@ -36,6 +52,25 @@ lead=$("${t[@]}" new-session -d -s test -P -F '#{pane_id}' -x 120 -y 24 'sleep 3
 "${t[@]}" select-pane -t "$lead" -T lead
 "${t[@]}" set -g @lab_lead "$lead"
 "${t[@]}" source-file "$lab/layout.tmux.conf"
+# The launcher does the same: a new lead waits for the person.
+"${t[@]}" set -p -t "$lead" @lab_idle 1
+
+check "a new lead that waits shows its mark and name" test "$(title)" = "✳ lead"
+hook "$lead" "$tool_call"
+check "the lead shows ● when it uses a tool" test "$(title)" = "● lead"
+hook "$lead" "$stop"
+check "the lead shows ✳ when its turn ends" test "$(title)" = "✳ lead"
+prompt_output=$(hook "$lead" '{"hook_event_name": "UserPromptSubmit", "prompt": "hi"}' 2>&1)
+check "the lead shows ● when the person sends a prompt" test "$(title)" = "● lead"
+check "the prompt hook prints nothing" test -z "$prompt_output"
+hook "$lead" '{"hook_event_name": "TeammateIdle"}'
+check "a TeammateIdle event leaves the lead's mark alone" test "$(title)" = "● lead"
+"${t[@]}" select-pane -t "$lead" -T '✳ fix-login'
+check "the name loses the ✳ that Claude Code puts before it" test "$(title)" = "● fix-login"
+"${t[@]}" select-pane -t "$lead" -T "$("${t[@]}" display-message -p '#{host}')"
+folder=$(basename "$("${t[@]}" display-message -p -t "$lead" '#{pane_current_path}')")
+check "while the pane title is the host name, the name is the folder" test "$(title)" = "● claude-lab: $folder"
+"${t[@]}" select-pane -t "$lead" -T lead
 
 started=0
 for n in 1 2 3 4 5 6; do
@@ -43,6 +78,12 @@ for n in 1 2 3 4 5 6; do
   teammate "m$n" && started=$((started + 1))
 done
 check "six teammates start and each has a slot" test "$started $(beside)" = "6 m6 m5 m4 m3 m2 m1 "
+
+check "six working teammates show six ●" test "$(count "$(dots)" ●) $(count "$(dots)" ○)" = "6 0"
+"${t[@]}" select-pane -t "$(pane_of m3)"
+focused=$(title "$(pane_of m3)")
+check "with a teammate focused, the title still names the lead" test "${focused#"● lead ●"}" != "$focused"
+"${t[@]}" select-pane -t "$lead"
 
 hook "$lead" "$tool_call"
 check "another tool of the lead changes nothing" test "$(beside)" = "m6 m5 m4 m3 m2 m1 "
@@ -53,6 +94,8 @@ for n in 7 8 9 10 11 12; do
 done
 check "twelve teammates start in a window with six slots" test "$started" = 12
 check "five have a slot and the overview is last" test "$(beside)" = "m12 m11 m10 m9 m8 overview "
+check "twelve teammates show twelve ●, and the lead and the overview none" \
+  test "$(count "$(dots)" ●) $(count "$(dots)" ○)" = "12 0"
 check "the oldest work in background windows named after them" \
   test "$("${t[@]}" display-message -p -t "$(pane_of m1)" '#{window_name}')" = m1
 
@@ -70,6 +113,8 @@ check "the overview closes when every working teammate has a slot" \
 
 hook "$(pane_of m12)" "$tool_call"
 check "a finished teammate that works again gets a slot" test "$(beside)" = "m12 m1 m11 m10 m9 m8 "
+check "six finished teammates show ○ and six working ones show ●" \
+  test "$(count "$(dots)" ●) $(count "$(dots)" ○)" = "6 6"
 
 # The layout ends with its last terminal. Last in the file, because it ends the
 # server. Control-mode clients read from fifos and need no terminal: closing the
