@@ -240,6 +240,16 @@ Two independent reviews then found gaps, and each has a test or a check now. The
 
 A teammate ran a bare `tmux kill-server` during a test and closed the whole layout. `guard-tmux.sh` blocks a `tmux kill-*` command that has no `-L` or `-S`.
 
+## The layout ends with its last terminal
+
+Closing the terminal tab used to leave the tmux server running, with the lead and its teammates inside it. Several layouts then ran with no tab to read them from.
+
+`layout.tmux.conf` sets a hook on `client-attached` that turns on `destroy-unattached`. The launcher creates the session before any client attaches, and tmux destroys a session with that option and no client at once, so the option cannot be set at creation. The first client sets it. The session then ends with its last client, and the server ends with its last session.
+
+Three variants passed the same four checks on tmux 3.6a: the session lives before any client, closing one of two clients keeps it, closing the last one ends the server, and a client on a terminal that is hung up ends the server. The variants were the hook on attach, a `client-detached` hook that runs `kill-server` when no client is left, and `destroy-unattached` set in the launcher's attach command. The hook on attach won because it lives in the file that the test loads, so the test checks the real setting.
+
+In a real layout, when tmux hangs up the lead, its `SessionEnd` hooks still run and the usage record is saved.
+
 ## The layout uses fullscreen rendering
 
 The classic renderer prints its header again on each terminal resize, and tmux keeps every copy in the scrollback. `claude-lab ui` sets `CLAUDE_CODE_NO_FLICKER=1`. With that variable set, the scrollback stayed at 0 lines across four resizes.

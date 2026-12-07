@@ -71,4 +71,36 @@ check "the overview closes when every working teammate has a slot" \
 hook "$(pane_of m12)" "$tool_call"
 check "a finished teammate that works again gets a slot" test "$(beside)" = "m12 m1 m11 m10 m9 m8 "
 
+# The layout ends with its last terminal. Last in the file, because it ends the
+# server. Control-mode clients read from fifos and need no terminal: closing the
+# write end of a fifo ends its client. The second client closes fd 8, or it
+# would hold the first fifo open.
+alive() { "${t[@]}" has-session -t test 2>/dev/null; }
+gone() { ! alive; }
+# Waits up to 5 seconds for command $@ to succeed.
+within() {
+  local i
+  for i in $(seq 1 50); do
+    "$@" && return 0
+    sleep 0.1
+  done
+  return 1
+}
+fifos=$(mktemp -d)
+trap '"${t[@]}" kill-server 2>/dev/null; rm -rf "$fifos"' EXIT
+clients() { [ "$("${t[@]}" list-clients 2>/dev/null | grep -c .)" = "$1" ]; }
+check "the session lives before any terminal attaches" alive
+mkfifo "$fifos/a" "$fifos/b"
+"${t[@]}" -C attach -t test <"$fifos/a" >/dev/null 2>&1 &
+exec 8>"$fifos/a"
+"${t[@]}" -C attach -t test <"$fifos/b" >/dev/null 2>&1 8>&- &
+exec 9>"$fifos/b"
+check "two terminals attach" within clients 2
+exec 8>&-
+check "one terminal closes" within clients 1
+sleep 0.5
+check "the layout stays while the other terminal is open" alive
+exec 9>&-
+check "the layout ends when the last terminal closes" within gone
+
 exit "$failed"
