@@ -250,6 +250,14 @@ Three variants passed the same four checks on tmux 3.6a: the session lives befor
 
 In a real layout, when tmux hangs up the lead, its `SessionEnd` hooks still run and the usage record is saved.
 
+## Each launch has its own tmux server
+
+Every `claude-lab ui` used the server `claude-lab` and the session `claude-lab`. A second launch found that session and attached to it, so two tabs showed the same lead instead of two layouts.
+
+The launcher now names the server `claude-lab-<pid>`, after its own pid, which becomes the attached client. The layout's options are global to its server: `@lab_lead`, the tab title and the `client-attached` hook. One server per layout keeps them apart with no change to the hooks, which reach their own server through `$TMUX`. Several sessions in one server would need those options per session instead.
+
+In a check with two launches, each got its own server and its own lead. Closing one tab ended that server and left the other lead running. `CLAUDE_LAB_TMUX` still names the server when it is set.
+
 ## The terminal tab shows the lead's state and a dot per teammate
 
 Several layouts run side by side, and the person reads them from the terminal's tab list. The tab used to show the title of the focused pane, so it changed to a teammate's name when a teammate pane had focus, and it said nothing about who was working.

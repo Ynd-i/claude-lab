@@ -20,7 +20,10 @@ if [ "${1:-}" = usage ]; then
 fi
 
 if [ "${1:-}" = ui ]; then
-  tmux_lab=(tmux -L "${CLAUDE_LAB_TMUX:-claude-lab}")
+  # One tmux server per launch, so each terminal tab is its own layout: the
+  # layout's options, @lab_lead among them, are global to its server. This pid
+  # becomes the attached client, so no other running layout has the name.
+  tmux_lab=(tmux -L "${CLAUDE_LAB_TMUX:-claude-lab-$$}")
   if ! "${tmux_lab[@]}" has-session -t claude-lab 2>/dev/null; then
     printf -v self '%q' "$lab/bin/claude-lab"
     # Inside tmux, teammates open as panes beside this session.
