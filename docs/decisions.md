@@ -240,6 +240,28 @@ Two independent reviews then found gaps, and each has a test or a check now. The
 
 A teammate ran a bare `tmux kill-server` during a test and closed the whole layout. `guard-tmux.sh` blocks a `tmux kill-*` command that has no `-L` or `-S`.
 
+## The layout ends with its last terminal
+
+Closing the terminal tab used to leave the tmux server running, with the lead and its teammates inside it. Several layouts then ran with no tab to read them from.
+
+`layout.tmux.conf` sets a hook on `client-attached` that turns on `destroy-unattached`. The launcher creates the session before any client attaches, and tmux destroys a session with that option and no client at once, so the option cannot be set at creation. The first client sets it. The session then ends with its last client, and the server ends with its last session.
+
+Three variants passed the same four checks on tmux 3.6a: the session lives before any client, closing one of two clients keeps it, closing the last one ends the server, and a client on a terminal that is hung up ends the server. The variants were the hook on attach, a `client-detached` hook that runs `kill-server` when no client is left, and `destroy-unattached` set in the launcher's attach command. The hook on attach won because it lives in the file that the test loads, so the test checks the real setting.
+
+In a real layout, when tmux hangs up the lead, its `SessionEnd` hooks still run and the usage record is saved.
+
+## The terminal tab shows the lead's state and a dot per teammate
+
+Several layouts run side by side, and the person reads them from the terminal's tab list. The tab used to show the title of the focused pane, so it changed to a teammate's name when a teammate pane had focus, and it said nothing about who was working.
+
+The tab now reads `✳ fix-login` when the lead waits for the person, and `● fix-login ●●○` when the lead works and three teammates exist. The name is always the lead's. A dot is `●` for a working teammate and `○` for a finished one. The lead and the overview pane get no dot.
+
+Claude Code 2.1.337 sets the pane title to `✳ Claude Code` at start and to `✳ <session name>` about 1 second after the first prompt. The `✳` did not change during a 30 second turn, so it carries no state. The format removes a leading `✳ ` and puts the lab's own mark in front.
+
+The state has one owner, the pane option `@lab_idle`, which already meant that a session finished its turn. `layout.tmux.conf` sets it when it loads, because the only pane at that time is the lead. The lead's `Stop` sets it, and the lead's `UserPromptSubmit` and `PreToolUse` clear it. A `TeammateIdle` event never changes the lead's mark. The title is a tmux format that loops over the panes of the session, so no second copy of the state exists and nothing can drift from it. tmux recomputed the title within 2 seconds of a pane option change, with no `refresh-client`.
+
+`Stop` does not run on an interrupt, so the lead keeps `●` after an Esc until the next turn ends.
+
 ## The layout uses fullscreen rendering
 
 The classic renderer prints its header again on each terminal resize, and tmux keeps every copy in the scrollback. `claude-lab ui` sets `CLAUDE_CODE_NO_FLICKER=1`. With that variable set, the scrollback stayed at 0 lines across four resizes.

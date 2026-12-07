@@ -75,9 +75,25 @@ arrange() {
   [ "$last" = "$view" ] || tmux swap-pane -d -s "$view" -t "$last"
 }
 
-case "$(jq -r '.hook_event_name' <<<"$input")" in
-  Stop | TeammateIdle)
-    [ "$TMUX_PANE" != "$lead" ] || exit 0
+role=teammate
+[ "$TMUX_PANE" != "$lead" ] || role=lead
+case "$role $(jq -r '.hook_event_name' <<<"$input")" in
+  'lead Stop')
+    tmux set-option -p -t "$lead" @lab_idle 1
+    ;;
+  'lead UserPromptSubmit')
+    # Prints nothing: Claude Code adds the output of this hook to the prompt.
+    tmux set-option -p -u -t "$lead" @lab_idle
+    ;;
+  'lead PreToolUse')
+    tmux set-option -p -u -t "$lead" @lab_idle
+    [ "$(jq -r '.tool_name' <<<"$input")" != Agent ] || arrange 1
+    ;;
+  'lead SessionEnd')
+    case "$(jq -r '.reason' <<<"$input")" in clear | resume) exit 0 ;; esac
+    tmux kill-session -t "$lead"
+    ;;
+  'teammate Stop' | 'teammate TeammateIdle')
     tmux set-option -p -t "$TMUX_PANE" @lab_idle 1
     if [ "$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}')" = "$home" ]; then
       name=$(jq -r '.teammate_name // empty' <<<"$input")
@@ -89,11 +105,7 @@ case "$(jq -r '.hook_event_name' <<<"$input")" in
     fi
     arrange
     ;;
-  PreToolUse)
-    if [ "$TMUX_PANE" = "$lead" ]; then
-      [ "$(jq -r '.tool_name' <<<"$input")" != Agent ] || arrange 1
-      exit 0
-    fi
+  'teammate PreToolUse')
     # A teammate that uses a tool is working. Most calls come from a teammate
     # that already has its slot, and change nothing.
     state=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id} #{?@lab_idle,idle,working}')
@@ -101,14 +113,9 @@ case "$(jq -r '.hook_event_name' <<<"$input")" in
     tmux set-option -p -u -t "$TMUX_PANE" @lab_idle
     arrange
     ;;
-  SessionEnd)
-    if [ "$TMUX_PANE" != "$lead" ]; then
-      tmux set-option -p -t "$TMUX_PANE" @lab_idle 1
-      arrange
-      exit 0
-    fi
-    case "$(jq -r '.reason' <<<"$input")" in clear | resume) exit 0 ;; esac
-    tmux kill-session -t "$lead"
+  'teammate SessionEnd')
+    tmux set-option -p -t "$TMUX_PANE" @lab_idle 1
+    arrange
     ;;
 esac
 exit 0
