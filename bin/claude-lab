@@ -35,6 +35,12 @@ if [ "${1:-}" = ui ]; then
     "${tmux_lab[@]}" set -g @lab_lead "$lead"
     "${tmux_lab[@]}" set -g main-pane-width 70%
     "${tmux_lab[@]}" set -g focus-events on
+    # The terminal's tab shows the active pane's title, which Claude Code sets
+    # to the session name. Until it does, the pane still has tmux's default
+    # title, the host name, so the tab reads "claude-lab: <folder>" instead.
+    "${tmux_lab[@]}" set -g set-titles on
+    "${tmux_lab[@]}" set -g set-titles-string \
+      '#{?#{==:#{pane_title},#{host}},claude-lab: #{b:pane_current_path},#{pane_title}}'
   fi
   exec "${tmux_lab[@]}" attach -t claude-lab
 fi
