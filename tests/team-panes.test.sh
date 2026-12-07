@@ -35,7 +35,7 @@ tool_call='{"hook_event_name": "PreToolUse", "tool_name": "Bash"}'
 lead=$("${t[@]}" new-session -d -s test -P -F '#{pane_id}' -x 120 -y 24 'sleep 300')
 "${t[@]}" select-pane -t "$lead" -T lead
 "${t[@]}" set -g @lab_lead "$lead"
-"${t[@]}" set -g main-pane-width 30%
+"${t[@]}" set -g main-pane-width 70%
 
 started=0
 for n in 1 2 3 4 5 6; do

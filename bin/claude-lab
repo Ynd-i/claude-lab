@@ -33,7 +33,7 @@ if [ "${1:-}" = ui ]; then
     # team-panes.sh reads @lab_lead to tell the lead's pane from a teammate's,
     # and re-tiles with main-vertical when a hidden teammate comes back.
     "${tmux_lab[@]}" set -g @lab_lead "$lead"
-    "${tmux_lab[@]}" set -g main-pane-width 30%
+    "${tmux_lab[@]}" set -g main-pane-width 70%
     "${tmux_lab[@]}" set -g focus-events on
   fi
   exec "${tmux_lab[@]}" attach -t claude-lab
