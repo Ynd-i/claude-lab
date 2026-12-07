@@ -41,7 +41,7 @@ Start the tmux layout:
 claude-lab ui
 ```
 
-The layout runs on its own tmux server, named `claude-lab`. To look at a teammate in a background window, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm.
+The layout runs on its own tmux server, named `claude-lab`. The terminal tab shows the name Claude Code gives the session of the focused pane, and `claude-lab: <folder>` until the session has one. To look at a teammate in a background window, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm.
 
 Start one lab session without the layout:
 
