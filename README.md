@@ -41,7 +41,11 @@ Start the tmux layout:
 claude-lab ui
 ```
 
-The layout runs on its own tmux server, named `claude-lab`. The terminal tab shows the lead's state, the lead's name, and one dot for each teammate, as in `● fix-login ●●○`. The mark is `✳` while the lead waits for you and `●` while it works. The name is the one Claude Code gives the session, and it stays the lead's when a teammate pane has focus. Until the session has a name, the tab reads `claude-lab: <folder>`. A dot is `●` for a teammate that works and `○` for one that finished and waits to be stopped. With no teammates the tab has no dots. To look at a teammate in a background window, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm. Closing the terminal tab, or detaching the last client, also ends the layout: tmux ends its server, and the lead and its teammates end with it.
+The layout runs on its own tmux server, named `claude-lab`.
+
+The terminal tab shows the lead's state, the lead's name, and one dot for each teammate, as in `● fix-login ●●○`. The mark is `✳` while the lead waits for you and `●` while it works. The name is the one Claude Code gives the session, and it stays the lead's when a teammate pane has focus. Until the session has a name, the tab reads `claude-lab: <folder>`. A dot is `●` for a teammate that works and `○` for one that finished and waits to be stopped. With no teammates the tab has no dots.
+
+To look at a teammate in a background window, press your tmux prefix and then the number of its window. To close the layout, run `/exit` in the lead session and confirm. Closing the terminal tab, or detaching the last client, also ends the layout: tmux ends its server, and the lead and its teammates end with it.
 
 Start one lab session without the layout:
 
